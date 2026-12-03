@@ -95,26 +95,79 @@ test('values can not break out of the script tag', () => {
     assert.ok(!forms.scriptToRun.includes('<'));
 });
 
-async function upload(info, serverOptions = {}) {
+async function postUpload(fields, serverOptions) {
     const astro = { locals: { session: {}, __formsInternalUtils: { FORM_OPTIONS } } };
     const { token, filed } = await createFormToken(astro);
 
     const body = new FormData();
     body.set(filed, token);
     body.set('astroBigFileUpload', 'true');
-    body.set('info', JSON.stringify({ uploadId: randomUUID(), ...info }));
-    body.set('file', new File(['data'], 'video.mp4'));
+    for (const [key, value] of Object.entries(fields)) {
+        body.set(key, value);
+    }
     astro.request = new Request('http://site.test/upload', { method: 'POST', body });
 
-    const tempDirectory = await fs.mkdtemp(path.join(os.tmpdir(), 'forms-test-'));
     try {
-        await processBigFileUpload(astro, { tempDirectory, ...serverOptions });
+        await processBigFileUpload(astro, serverOptions);
     } catch (thrown) {
         return thrown.response.json();
+    }
+}
+
+function sendPart(info, serverOptions, content = 'data') {
+    return postUpload({ info: JSON.stringify(info), file: new File([content], 'video.mp4') }, serverOptions);
+}
+
+async function waitForAssembly(uploadId, serverOptions) {
+    while ((await postUpload({ wait: uploadId }, serverOptions)).wait) {
+        await new Promise(resolve => setTimeout(resolve, 10));
+    }
+}
+
+async function withTempDirectory(run) {
+    const tempDirectory = await fs.mkdtemp(path.join(os.tmpdir(), 'forms-test-'));
+    try {
+        return await run(tempDirectory);
     } finally {
         await fs.rm(tempDirectory, { recursive: true, force: true });
     }
 }
+
+function upload(info, serverOptions = {}) {
+    return withTempDirectory(tempDirectory => sendPart({ uploadId: randomUUID(), ...info }, { tempDirectory, ...serverOptions }));
+}
+
+test('a repeated last part assembles the file once', () => withTempDirectory(async tempDirectory => {
+    for (let attempt = 0; attempt < 20; attempt++) {
+        const uploadId = randomUUID();
+        const content = 'x'.repeat(1_000_000);
+        const info = { uploadId, uploadSize: content.length * 2, total: 2 };
+        await sendPart({ ...info, part: 1 }, { tempDirectory }, content);
+
+        const last = () => sendPart({ ...info, part: 2 }, { tempDirectory }, content);
+        const first = last();
+        await new Promise(resolve => setTimeout(resolve, attempt % 8));
+        await Promise.all([first, last(), last()]);
+        await waitForAssembly(uploadId, { tempDirectory });
+
+        const file = await fs.stat(path.join(tempDirectory, uploadId));
+        assert.equal(file.size, content.length * 2);
+    }
+}));
+
+test('a failure after the upload is logged and not thrown', () => withTempDirectory(async tempDirectory => {
+    const logs = [];
+    const previousLogs = FORM_OPTIONS.logs;
+    FORM_OPTIONS.logs = (type, message) => logs.push(message);
+
+    const uploadId = randomUUID();
+    const onFinished = () => { throw new Error('hook failed'); };
+    await sendPart({ uploadId, uploadSize: 4, part: 1, total: 1 }, { tempDirectory, onFinished });
+    await waitForAssembly(uploadId, { tempDirectory });
+    FORM_OPTIONS.logs = previousLogs;
+
+    assert.match(logs.join(), /hook failed/);
+}));
 
 test('an upload can not declare a huge amount of parts', async () => {
     const result = await upload({ uploadSize: 4, part: 1e9, total: 1e9 });

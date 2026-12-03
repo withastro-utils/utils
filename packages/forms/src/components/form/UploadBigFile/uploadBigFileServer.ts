@@ -4,6 +4,9 @@ import oldFs from 'fs';
 import path from 'path';
 import z from 'zod';
 import os from 'os';
+import {pipeline} from 'stream/promises';
+import {withLock} from 'lifecycle-utils';
+import {FORM_OPTIONS} from '../../../settings.js';
 import {validateFrom} from '../../../form-tools/csrf.js';
 import type {AstroGlobalLike} from '../../../utils.js';
 import {getFormValue} from '../../../form-tools/post.js';
@@ -48,7 +51,8 @@ export const DEFAULT_BIG_FILE_UPLOAD_OPTIONS_SERVER: Required<Omit<LoadUploadFil
 const ACTIVE_FINISHED_UPLOADS = new Set<string>();
 
 async function loadUploadFiles(astro: AstroGlobalLike, options: Partial<LoadUploadFilesOptions> = {}) {
-    const { allowUpload, onFinished, maxUploadTime, maxUploadSize, maxDirectorySize, tempDirectory } = { ...DEFAULT_BIG_FILE_UPLOAD_OPTIONS_SERVER, ...options };
+    const uploadOptions = { ...DEFAULT_BIG_FILE_UPLOAD_OPTIONS_SERVER, ...options };
+    const { maxUploadTime, tempDirectory } = uploadOptions;
     if (astro.request.method !== "POST" || !await validateFrom(astro)) {
         return false;
     }
@@ -73,9 +77,17 @@ async function loadUploadFiles(astro: AstroGlobalLike, options: Partial<LoadUplo
     if (!success || uploadFileMayBe instanceof File === false) {
         return Response.json({ ok: false, error: "Invalid request" });
     }
-    const uploadFile = uploadFileMayBe as File;
+    // One part of an upload at a time, so a repeated part can not assemble the file twice
+    return await withLock([ACTIVE_FINISHED_UPLOADS, data.uploadId], () => saveUploadPart(uploadFileMayBe as File, data, uploadOptions));
+}
 
-    const { uploadId, uploadSize, part, total } = data;
+async function saveUploadPart(uploadFile: File, info: z.infer<typeof zodValidationInfo>, options: typeof DEFAULT_BIG_FILE_UPLOAD_OPTIONS_SERVER & Partial<LoadUploadFilesOptions>) {
+    const { allowUpload, onFinished, maxUploadSize, maxDirectorySize, tempDirectory } = options;
+    const { uploadId, uploadSize, part, total } = info;
+
+    if (ACTIVE_FINISHED_UPLOADS.has(uploadId)) {
+        return Response.json({ ok: true, finished: true });
+    }
 
     const uploadDir = path.join(tempDirectory, 'chunks_' + uploadId);
     await fsExtra.ensureDir(uploadDir);
@@ -92,7 +104,7 @@ async function loadUploadFiles(astro: AstroGlobalLike, options: Partial<LoadUplo
     };
 
     if (typeof allowUpload === "function") {
-        if (!await allowUpload(uploadFile, data)) {
+        if (!await allowUpload(uploadFile, info)) {
             return await sendError('File not allowed', true, {retry: false});
         }
     }
@@ -101,7 +113,6 @@ async function loadUploadFiles(astro: AstroGlobalLike, options: Partial<LoadUplo
         return await sendError('File size exceeded', true, {retry: false});
     }
 
-    // The first part reserves room for the whole file
     const addedSize = part === 1 ? uploadSize : uploadFile.size;
     if (await totalDirectorySize(tempDirectory) + addedSize > maxDirectorySize) {
         return await sendError("Directory size exceeded");
@@ -139,31 +150,31 @@ async function loadUploadFiles(astro: AstroGlobalLike, options: Partial<LoadUplo
         return await sendError(`Missing chunks ${missingChunks}, upload failed`, false, { missingChunks });
     }
 
-    (async () => {
-        try {
-            ACTIVE_FINISHED_UPLOADS.add(uploadId);
-            const outputStream = oldFs.createWriteStream(uploadFilePath, { flags: 'a' });
-            for (let i = 1; i <= total; i++) {
-                const fileFullPath = path.join(uploadDir, `${i}-${total}`);
-                const inputStream = oldFs.createReadStream(fileFullPath);
-                await new Promise<void>((resolve, reject) => {
-                    inputStream.on("data", (chunk) => {
-                        outputStream.write(chunk);
-                    });
-                    inputStream.on("end", resolve);
-                    inputStream.on("error", reject);
-                });
-                await fsExtra.remove(fileFullPath);
-            }
-            await fsExtra.remove(uploadDir);
-
-            await onFinished?.(uploadId, files.length);
-        } finally {
-            ACTIVE_FINISHED_UPLOADS.delete(uploadId);
-        }
-    })();
+    ACTIVE_FINISHED_UPLOADS.add(uploadId);
+    assembleUpload(uploadDir, uploadFilePath, total)
+        .then(() => onFinished?.(uploadId, files.length))
+        .catch(error => FORM_OPTIONS.logs?.('error', `Big file upload ${uploadId} failed: ${error.message}`))
+        .finally(() => ACTIVE_FINISHED_UPLOADS.delete(uploadId));
 
     return Response.json({ ok: true, finished: true });
+}
+
+async function* readParts(uploadDir: string, total: number) {
+    for (let i = 1; i <= total; i++) {
+        const partPath = path.join(uploadDir, `${i}-${total}`);
+        yield* oldFs.createReadStream(partPath);
+        await fsExtra.remove(partPath);
+    }
+}
+
+async function assembleUpload(uploadDir: string, uploadFilePath: string, total: number) {
+    const assembledPath = path.join(uploadDir, 'assembled');
+    try {
+        await pipeline(readParts(uploadDir, total), oldFs.createWriteStream(assembledPath));
+        await fs.rename(assembledPath, uploadFilePath);
+    } finally {
+        await fsExtra.remove(uploadDir);
+    }
 }
 
 export async function processBigFileUpload(astro: AstroGlobalLike, options: Partial<LoadUploadFilesOptions> = astro.locals.__formsInternalUtils.FORM_OPTIONS.forms?.bigFilesUpload?.bigFileServerOptions ?? {}) {
