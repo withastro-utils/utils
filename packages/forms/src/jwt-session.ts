@@ -18,7 +18,7 @@ export class JWTSession {
         if (!cookieContent) return;
 
         try {
-            this.sessionData = (<any>jwt.verify(cookieContent, FORM_OPTIONS.secret!)).session || {};
+            this.sessionData = (<any>jwt.verify(cookieContent, FORM_OPTIONS.secret!, { algorithms: ['HS256'] })).session || {};
             this.lastData = structuredClone(this.sessionData);
         } catch { }
     }

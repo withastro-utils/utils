@@ -37,7 +37,7 @@ export default class FormsReact {
     public redirectTimeoutSeconds(location: string, timeoutSec = 2) {
         this.scriptToRun += `
             setTimeout(function() {
-                window.location.href = new URL("${this._escapeParentheses(location)}", window.location.href).href;
+                window.location.href = new URL(${this._toScriptValue(location)}, window.location.href).href;
             }, ${timeoutSec * 1000});
         `.trim();
     }
@@ -142,11 +142,11 @@ export default class FormsReact {
      */
     public callFunction(func: string, ...args: any[]) {
         this.scriptToRun += `
-            ${func}(...${JSON.stringify(args)});
+            ${func}(...${this._toScriptValue(args)});
         `.trim();
     }
 
-    private _escapeParentheses(str: string) {
-        return str.replace(/"/g, '\\"');
+    private _toScriptValue(value: unknown) {
+        return JSON.stringify(value).replace(/</g, '\\u003c');
     }
 }

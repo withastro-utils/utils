@@ -8,6 +8,10 @@ export type FormsSettings = {
     csrf?: CSRFSettings
     forms?: {
         viewStateFormFiled?: string
+        /** How long a page can be submitted after it was rendered, in milliseconds */
+        viewStateMaxAge?: number
+        /** Shown to the user when a submitted view state is rejected, empty to disable */
+        viewStateRejectedMessage?: string
         bigFilesUpload?: {
             bigFileClientOptions?: Partial<BigFileUploadOptions>;
             bigFileServerOptions?:  Partial<LoadUploadFilesOptions>;

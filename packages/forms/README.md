@@ -45,7 +45,7 @@ import forms from '@astro-utils/forms';
 export const onRequest = forms();
 ```
 
-These defaults are for local development. Configure a stable environment secret before deploying; see [configuration](https://withastro-utils.github.io/docs/reference/forms/configuration/). Use Astro's `sequence()` when combining middleware.
+These defaults are for local development. Configure a stable environment secret of at least 32 random characters before deploying (`openssl rand -base64 32`); see [configuration](https://withastro-utils.github.io/docs/reference/forms/configuration/). Use Astro's `sequence()` when combining middleware.
 
 **`src/layouts/Layout.astro`**
 
@@ -127,6 +127,8 @@ Generated identities distinguish controls rendered from the same source location
 - [Lists and reusable components](https://withastro-utils.github.io/docs/guides/forms/loops-and-components/): independent forms and actions in repeated UI.
 - [Large-file uploads](https://withastro-utils.github.io/docs/reference/forms/upload-big-file/): chunks, progress, and failure handling.
 - [Server helpers](https://withastro-utils.github.io/docs/guides/forms/js-helpers/): redirects, response overrides, and parent refreshes.
+
+View state is encrypted and authenticated, works only for the visitor, page and form it was created for, and expires after `forms.viewStateMaxAge` (7 days). A rejected state runs no actions and shows `forms.viewStateRejectedMessage`. A genuine state can still be older than a permission change, so check permissions inside your actions.
 
 View state and sessions serve different purposes. Sessions are signed, not encrypted; use application storage for durable data. Keep passwords out of persisted view state.
 

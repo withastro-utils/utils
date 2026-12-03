@@ -6,12 +6,18 @@ import { BindForm } from './bind-form.js';
 import snappy from 'snappy';
 import { getSomeProps, omitProps } from '../props-utils.js';
 import crypto from 'crypto';
+import { ensureValidationSecret } from '../../form-tools/csrf.js';
 
-const CRYPTO_ALGORITHM = 'aes-256-ctr';
+const CRYPTO_ALGORITHM = 'aes-256-gcm';
+const FORMAT_VERSION = 'v2';
+const KEY_PURPOSE = 'astro-forms:view-state:v2';
+const SALT_LENGTH = 32;
+const KEY_LENGTH = 32;
+const NONCE_LENGTH = 12;
+const AUTH_TAG_LENGTH = 16;
 
 export default class ViewStateManager {
     private readonly _FORM_OPTIONS: FormsSettings;
-    private _VALID_KEY: string;
     /**
      * @internal
      */
@@ -22,7 +28,7 @@ export default class ViewStateManager {
             throw new Error('Forms options not set');
         }
 
-        return this._FORM_OPTIONS.forms.viewStateFormFiled + this._bindId;
+        return this._FORM_OPTIONS.forms.viewStateFormFiled! + this._bindId;
     }
 
     get stateProp() {
@@ -44,12 +50,19 @@ export default class ViewStateManager {
         if (!this._FORM_OPTIONS.secret) {
             throw new Error('Secret not set in form options');
         }
-        this._initKey();
     }
 
-    private _initKey() {
-        const repeat = Math.ceil(32 / this._FORM_OPTIONS.secret.length);
-        this._VALID_KEY = this._FORM_OPTIONS.secret.repeat(repeat).slice(0, 32);
+    // A new key for every state, so one key never encrypts two messages
+    private _deriveKey(salt: Buffer) {
+        const bytes = Buffer.from(crypto.hkdfSync('sha256', this._FORM_OPTIONS.secret!, salt, KEY_PURPOSE, KEY_LENGTH + NONCE_LENGTH));
+        return { key: bytes.subarray(0, KEY_LENGTH), nonce: bytes.subarray(KEY_LENGTH) };
+    }
+
+    // A state is valid only for the visitor, page and form it was created for
+    private async _getOwner() {
+        const { pathname, search } = new URL(this._astro.request.url);
+        const visitorSecret = await ensureValidationSecret(this._astro);
+        return Buffer.from(JSON.stringify([visitorSecret, pathname + search, this._bindId]));
     }
 
     private async _extractStateFromForm() {
@@ -57,20 +70,50 @@ export default class ViewStateManager {
         return form.get(this.filedName)?.toString();
     }
 
+    private async _openViewState(sent: string) {
+        const [version, salt, authTag, content] = sent.split('.');
+        if (version !== FORMAT_VERSION) {
+            throw new Error('Unknown view state version');
+        }
+
+        const { key, nonce } = this._deriveKey(Buffer.from(salt, 'base64'));
+        const decipher = crypto.createDecipheriv(CRYPTO_ALGORITHM, key, nonce, { authTagLength: AUTH_TAG_LENGTH });
+        decipher.setAAD(await this._getOwner());
+        decipher.setAuthTag(Buffer.from(authTag, 'base64'));
+        const decrypted = Buffer.concat([decipher.update(Buffer.from(content, 'base64')), decipher.final()]);
+
+        const uncompress = await snappy.uncompress(decrypted);
+        const state: any = superjson.parse(uncompress.toString());
+        if (state.expiresAt < Date.now()) {
+            throw new Error('View state expired');
+        }
+
+        return state;
+    }
+
+    private _notifyRejected() {
+        const message = this._FORM_OPTIONS.forms?.viewStateRejectedMessage;
+        const { __formsInternalUtils, forms } = this._astro.locals;
+        if (!message || __formsInternalUtils.viewStateRejected) {
+            return;
+        }
+
+        __formsInternalUtils.viewStateRejected = true;
+        forms.alert(message);
+    }
+
     private async _parseState() {
+        let sent: string | undefined;
         try {
-            const state = await this._extractStateFromForm();
-            if (state == null) return;
+            sent = await this._extractStateFromForm();
+            if (sent == null) return;
 
-            const [iv, content] = state.split('.');
-
-            const decipher = crypto.createDecipheriv(CRYPTO_ALGORITHM, this._VALID_KEY, Buffer.from(iv, 'base64'));
-            const decrypted = Buffer.concat([decipher.update(Buffer.from(content, 'base64')), decipher.final()]);
-
-            const uncompress = await snappy.uncompress(decrypted);
-            return superjson.parse(uncompress.toString());
+            return await this._openViewState(sent);
         } catch (error: any) {
             this._FORM_OPTIONS.logs?.('warn', `ViewStateManager: ${error.message}`);
+            if (sent != null) {
+                this._notifyRejected();
+            }
         }
     }
 
@@ -97,13 +140,17 @@ export default class ViewStateManager {
             elements: this._elementsState
         } : {};
 
-        const stringify = superjson.stringify(data);
+        const expiresAt = Date.now() + this._FORM_OPTIONS.forms!.viewStateMaxAge!;
+        const stringify = superjson.stringify({ ...data, expiresAt });
         const compress = await snappy.compress(stringify, {});
 
-        const iv = crypto.randomBytes(16);
-        const cipher = crypto.createCipheriv(CRYPTO_ALGORITHM, this._VALID_KEY, iv);
+        const salt = crypto.randomBytes(SALT_LENGTH);
+        const { key, nonce } = this._deriveKey(salt);
+        const cipher = crypto.createCipheriv(CRYPTO_ALGORITHM, key, nonce, { authTagLength: AUTH_TAG_LENGTH });
+        cipher.setAAD(await this._getOwner());
         const encrypted = Buffer.concat([cipher.update(compress), cipher.final()]);
 
-        return `${iv.toString('base64')}.${encrypted.toString('base64')}`;
+        const parts = [salt, cipher.getAuthTag(), encrypted].map(part => part.toString('base64'));
+        return [FORMAT_VERSION, ...parts].join('.');
     }
 }

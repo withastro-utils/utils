@@ -8,10 +8,14 @@ import FormsReact from './form-tools/forms-react.js';
 import ThrowOverrideResponse from './throw-action/throwOverrideResponse.js';
 import { DEFAULT_BIG_FILE_UPLOAD_OPTIONS_SERVER } from './components/form/UploadBigFile/uploadBigFileServer.js';
 
+const MIN_SECRET_LENGTH = 32;
+
 const DEFAULT_FORM_OPTIONS: FormsSettings = {
     csrf: DEFAULT_SETTINGS_CSRF,
     forms: {
         viewStateFormFiled: '__view-state',
+        viewStateMaxAge: 1000 * 60 * 60 * 24 * 7,
+        viewStateRejectedMessage: 'This page is out of date, please try again.',
         bigFilesUpload: {
             bigFileServerOptions: DEFAULT_BIG_FILE_UPLOAD_OPTIONS_SERVER
         }
@@ -33,6 +37,10 @@ const DEFAULT_FORM_OPTIONS: FormsSettings = {
 
 export default function astroForms(settings: Partial<FormsSettings> = {}) {
     objectAssignDeep(FORM_OPTIONS, DEFAULT_FORM_OPTIONS, settings);
+
+    if (!FORM_OPTIONS.secret || FORM_OPTIONS.secret.length < MIN_SECRET_LENGTH) {
+        throw new Error(`The forms "secret" must be at least ${MIN_SECRET_LENGTH} characters, you can create one with: openssl rand -base64 32`);
+    }
 
     return async function onRequest({ locals, request, cookies, props }: AstroGlobalLike, next: () => Promise<Response>) {
         const likeAstro = { locals, request, cookies, props };

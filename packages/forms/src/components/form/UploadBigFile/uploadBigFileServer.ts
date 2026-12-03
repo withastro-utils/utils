@@ -9,6 +9,8 @@ import type {AstroGlobalLike} from '../../../utils.js';
 import {getFormValue} from '../../../form-tools/post.js';
 import ThrowOverrideResponse from '../../../throw-action/throwOverrideResponse.js';
 
+const MAX_UPLOAD_CHUNKS = 10_000;
+
 const zodValidationInfo =
     z.preprocess((str: any, ctx) => {
         try {
@@ -23,9 +25,9 @@ const zodValidationInfo =
     }, z.object({
         uploadId: z.string().uuid(),
         uploadSize: z.number().min(1),
-        part: z.number().min(1),
-        total: z.number().min(1),
-    }));
+        part: z.number().int().min(1).max(MAX_UPLOAD_CHUNKS),
+        total: z.number().int().min(1).max(MAX_UPLOAD_CHUNKS),
+    }).refine(info => info.part <= info.total));
 
 export type LoadUploadFilesOptions = {
     allowUpload?: (file: File, info: z.infer<typeof zodValidationInfo>) => boolean | Promise<boolean>;
@@ -99,8 +101,9 @@ async function loadUploadFiles(astro: AstroGlobalLike, options: Partial<LoadUplo
         return await sendError('File size exceeded', true, {retry: false});
     }
 
-    const totalDirectorySizeWithNewUpload = (await totalDirectorySize(tempDirectory)) + part === 1 ? uploadSize : uploadFile.size;
-    if (totalDirectorySizeWithNewUpload > maxDirectorySize) {
+    // The first part reserves room for the whole file
+    const addedSize = part === 1 ? uploadSize : uploadFile.size;
+    if (await totalDirectorySize(tempDirectory) + addedSize > maxDirectorySize) {
         return await sendError("Directory size exceeded");
     }
 

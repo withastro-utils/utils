@@ -31,7 +31,8 @@ declare global {
               FORM_OPTIONS: FormsSettings;
               bindGlobalState: Record<string | number, BindContext>;
               rootContext: Record<string, any>;
-                activeGeneratedIds: Set<string>;
+              activeGeneratedIds: Set<string>;
+              viewStateRejected?: boolean;
           };
           forms: FormsReact;
           webFormOff?: boolean;
