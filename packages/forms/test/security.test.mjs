@@ -9,6 +9,7 @@ import ViewStateManager from '../dist/components-control/form-utils/view-state.j
 import { processBigFileUpload } from '../dist/components/form/UploadBigFile/uploadBigFileServer.js';
 import { createFormToken } from '../dist/form-tools/csrf.js';
 import FormsReact from '../dist/form-tools/forms-react.js';
+import { JWTSession } from '../dist/jwt-session.js';
 import astroForms from '../dist/middleware.js';
 import { FORM_OPTIONS } from '../dist/settings.js';
 
@@ -86,6 +87,19 @@ test('an expired view state is rejected', async () => {
 test('a short secret is refused', () => {
     assert.throws(() => astroForms({ secret: 'secret' }), /at least 32/);
     astroForms({ secret: 'a'.repeat(32) });
+});
+
+test('a session lasts 7 days by default', () => {
+    const session = new JWTSession({ get: () => undefined });
+    session.sessionData.user = 'a';
+    const headers = new Headers();
+    session.setCookieHeader(headers);
+
+    const cookie = headers.get('set-cookie');
+    const token = cookie.split(';')[0].split('=')[1];
+    const { iat, exp } = JSON.parse(Buffer.from(token.split('.')[1], 'base64url'));
+    assert.equal(exp - iat, 60 * 60 * 24 * 7);
+    assert.match(cookie, /Max-Age=604800/);
 });
 
 test('values can not break out of the script tag', () => {
