@@ -9,6 +9,8 @@ import ViewStateManager from '../dist/components-control/form-utils/view-state.j
 import { processBigFileUpload } from '../dist/components/form/UploadBigFile/uploadBigFileServer.js';
 import { createFormToken } from '../dist/form-tools/csrf.js';
 import FormsReact from '../dist/form-tools/forms-react.js';
+import { validateFormInput } from '../dist/components-control/input-parse.js';
+import { validateSelect } from '../dist/components-control/select.js';
 import { JWTSession } from '../dist/jwt-session.js';
 import astroForms from '../dist/middleware.js';
 import { FORM_OPTIONS } from '../dist/settings.js';
@@ -100,6 +102,43 @@ test('a session lasts 7 days by default', () => {
     const { iat, exp } = JSON.parse(Buffer.from(token.split('.')[1], 'base64url'));
     assert.equal(exp - iat, 60 * 60 * 24 * 7);
     assert.match(cookie, /Max-Age=604800/);
+});
+
+async function submitReadonly(validate, props, serverValue) {
+    const body = new FormData();
+    body.set('field', 'changed by the client');
+
+    const request = new Request('http://site.test', { method: 'POST', body });
+    const bind = Bind(serverValue === undefined ? {} : { field: serverValue });
+    const astro = { props: { name: 'field', readonly: true, required: true, ...props }, request, locals: {} };
+    const selected = await validate(astro, bind, '');
+    return { value: bind.field, errors: bind.errors.length, selected };
+}
+
+test('a readonly input keeps the server value, whatever its type', async () => {
+    const date = new Date('2024-05-01T10:30');
+    const values = {
+        text: 'abc', email: 'a@b.com', url: 'https://a.com', color: '#ff0000', checkbox: true, number: 5, int: 5,
+        range: 5, date, 'datetime-local': date, month: date, week: date, time: date, json: { a: 1 }, file: undefined,
+    };
+
+    for (const [type, serverValue] of Object.entries(values)) {
+        const result = await submitReadonly(validateFormInput, { type }, serverValue);
+        assert.equal(result.value, serverValue, type);
+        assert.equal(result.errors, 0, type);
+    }
+});
+
+test('a readonly select keeps the server value', async () => {
+    const result = await submitReadonly(validateSelect, { type: 'number', value: 1 }, 2);
+    assert.deepEqual(result, { value: 2, errors: 0, selected: ['2'] });
+});
+
+test('a readonly value prop is bound when the form has none', async () => {
+    assert.equal((await submitReadonly(validateFormInput, { type: 'number', value: 7 })).value, 7);
+    assert.equal((await submitReadonly(validateFormInput, { type: 'radio', value: 'a' })).value, undefined);
+    assert.equal((await submitReadonly(validateFormInput, { type: 'radio', value: 'b', checked: true })).value, 'b');
+    assert.equal((await submitReadonly(validateFormInput, { type: 'radio', value: 'b', checked: true }, 'a')).value, 'a');
 });
 
 test('values can not break out of the script tag', () => {

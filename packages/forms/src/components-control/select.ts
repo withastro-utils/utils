@@ -5,6 +5,7 @@ import HTMLSelectPlugin from './form-utils/bind-form-plugins/select.js';
 import { BindForm } from './form-utils/bind-form.js';
 import { parseMultiDate, parseMultiNumber } from './form-utils/parse-multi.js';
 import { validateRequire } from './form-utils/validate.js';
+import { keepReadonlyValue } from './input-parse.js';
 import { getProperty } from 'dot-prop';
 
 type InputTypes = 'number' | 'date' | 'text';
@@ -17,18 +18,14 @@ export function stringifySelectValue(value: Date | Number | string) {
     return String(value);
 }
 
-async function getSelectValue(astro: AstroGlobalLike, bindId: string) {
-    const { value: originalValue, readonly, name } = astro.props;
-    if (readonly) {
-        return [originalValue].flat().map(stringifySelectValue);
-    }
-    return (await getFormMultiValue(astro.request, bindId + name)).map(String);
-}
-
 export async function validateSelect(astro: AstroGlobalLike, bind: BindForm<any>, bindId: string) {
-    const { type, required, name, multiple, errorMessage } = astro.props;
+    const { type, required, name, multiple, errorMessage, readonly } = astro.props;
+    if (readonly) {
+        keepReadonlyValue(astro, bind);
+        return getSelectValueFromBind(bind, astro);
+    }
 
-    const parseValue = await getSelectValue(astro, bindId);
+    const parseValue = (await getFormMultiValue(astro.request, bindId + name)).map(String);
     const aboutSelect = new AboutFormName(bind, name, parseValue, errorMessage);
 
     if (!validateRequire(aboutSelect, required)) {

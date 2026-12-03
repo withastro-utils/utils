@@ -5,7 +5,7 @@ import type HTMLInputRadioPlugin from './form-utils/bind-form-plugins/input-radi
 import { BindForm } from './form-utils/bind-form.js';
 import { DEFAULT_DATE_AS_MILLISECONDS, parseCheckbox, parseColor, parseDate, parseEmail, parseEmptyFiles, parseFiles, parseJSON, parseNumber, parseTimeFormat, parseURL } from './form-utils/parse.js';
 import { validateFunc, validateRequire, validateStringPatters } from './form-utils/validate.js';
-import { getProperty } from 'dot-prop';
+import { getProperty, setProperty } from 'dot-prop';
 import { ZodType } from 'zod';
 
 const OK_NOT_STRING_VALUE = ['checkbox', 'file'] as const;
@@ -38,19 +38,22 @@ type InputTypes =
 
 type ExtendedInputTypes = InputTypes | 'int' | 'json';
 
-export async function getInputValue(astro: AstroGlobalLike, bindId: string, bind: BindForm<any>) {
-    const { value, name, readonly } = astro.props;
-    if (readonly) {
-        return getProperty(bind, name, value);
+export function keepReadonlyValue(astro: AstroGlobalLike, bind: BindForm<any>) {
+    const { type, name, value, checked } = astro.props;
+    if (type === 'radio' && !checked) {
+        return;
     }
-
-    return await getFormValue(astro.request, bindId + name);
+    setProperty(bind, name, getProperty(bind, name, value));
 }
 
 export async function validateFormInput(astro: AstroGlobalLike, bind: BindForm<any>, bindId: string) {
-    const { type, value: originalValue, minlength, maxlength, pattern, required, name, errorMessage, validate } = astro.props;
+    const { type, value: originalValue, minlength, maxlength, pattern, required, name, errorMessage, validate, readonly } = astro.props;
+    if (readonly) {
+        keepReadonlyValue(astro, bind);
+        return;
+    }
 
-    const parseValue: any = await getInputValue(astro, bindId, bind);
+    const parseValue: any = await getFormValue(astro.request, bindId + name);
     const aboutInput = new AboutFormName(bind, name, parseValue, errorMessage);
 
     // validate filed exits
@@ -84,7 +87,7 @@ export async function validateFormInput(astro: AstroGlobalLike, bind: BindForm<a
 }
 
 async function validateByInputType(astro: AstroGlobalLike, aboutInput: AboutFormName, bind: BindForm<any>) {
-    const { type, min, max, value: originalValue, parseTimeFormat: timeFormat, multiple, readonly } = astro.props;
+    const { type, min, max, value: originalValue, parseTimeFormat: timeFormat, multiple } = astro.props;
 
     let setValue = true;
     switch (type) {
@@ -133,7 +136,7 @@ async function validateByInputType(astro: AstroGlobalLike, aboutInput: AboutForm
             break;
 
         case 'file':
-            await parseFiles(aboutInput, astro, multiple, readonly);
+            await parseFiles(aboutInput, astro, multiple);
             break;
     }
 

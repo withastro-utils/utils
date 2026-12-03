@@ -168,9 +168,7 @@ async function isBigFile(value: string) {
     } catch { }
 }
 
-export async function parseFiles(about: AboutFormName, astro: AstroGlobalLike, multiple: boolean, readonly: boolean) {
-    if (readonly) return;
-
+export async function parseFiles(about: AboutFormName, astro: AstroGlobalLike, multiple: boolean) {
     const { disposeFiles, bindId = '' } = getFormContext(astro);
     let values = [about.formValue];
 
@@ -220,8 +218,6 @@ export async function parseFiles(about: AboutFormName, astro: AstroGlobalLike, m
 
 
 export function parseEmptyFiles(about: AboutFormName, astro: AstroGlobalLike) {
-    if (astro.props.readonly) return;
-
     if (!about.formValue || about.formValue.size === 0) {
         about.formValue = null;
     }
