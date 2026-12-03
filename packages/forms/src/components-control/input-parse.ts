@@ -216,6 +216,15 @@ function formatToDateWeek(date: Date): string {
     return `${ year }-W${ weekNumber.toString().padStart(2, '0') }`;
 }
 
+function isRadioChecked(astro: AstroGlobalLike, bind: BindForm<any>) {
+    const { name, value: optionValue, checked: checkedByDefault } = astro.props;
+    const pickedValue = getProperty(bind, name);
+    if (pickedValue == null) {
+        return checkedByDefault;
+    }
+    return String(pickedValue) === String(optionValue);
+}
+
 export function inputReturnValueAttr(astro: AstroGlobalLike, bind: BindForm<any>) {
     const value = stringifyCustomValue(getProperty(bind, astro.props.name, astro.props.value), astro.props.step, astro.props.type);
     const min = stringifyCustomValue(astro.props.min, astro.props.step, astro.props.type);
@@ -224,6 +233,8 @@ export function inputReturnValueAttr(astro: AstroGlobalLike, bind: BindForm<any>
     switch (astro.props.type as ExtendedInputTypes) {
         case 'checkbox':
             return { checked: value ?? astro.props.checked };
+        case 'radio':
+            return { checked: isRadioChecked(astro, bind) };
         case 'file':
             return {};
     }

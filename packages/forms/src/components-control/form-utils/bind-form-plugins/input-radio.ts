@@ -31,11 +31,10 @@ export default class HTMLInputRadioPlugin extends IHTMLFormPlugin {
         };
     }
 
-    addNewValue(about: AboutFormName, originalValue: string): void {
+    addNewValue(about: AboutFormName, originalValue: unknown): void {
         if (!this.storage.has(about.originalName)) {
             this.storage.set(about.originalName, this.createRadioDefault(about));
-        } else {
-            this.storage.get(about.originalName)?.options.add(originalValue);
         }
+        this.storage.get(about.originalName)!.options.add(String(originalValue));
     }
 }

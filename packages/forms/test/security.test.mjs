@@ -9,7 +9,7 @@ import ViewStateManager from '../dist/components-control/form-utils/view-state.j
 import { processBigFileUpload } from '../dist/components/form/UploadBigFile/uploadBigFileServer.js';
 import { createFormToken } from '../dist/form-tools/csrf.js';
 import FormsReact from '../dist/form-tools/forms-react.js';
-import { validateFormInput } from '../dist/components-control/input-parse.js';
+import { inputReturnValueAttr, validateFormInput } from '../dist/components-control/input-parse.js';
 import { validateSelect } from '../dist/components-control/select.js';
 import { JWTSession } from '../dist/jwt-session.js';
 import astroForms from '../dist/middleware.js';
@@ -139,6 +139,36 @@ test('a readonly value prop is bound when the form has none', async () => {
     assert.equal((await submitReadonly(validateFormInput, { type: 'radio', value: 'a' })).value, undefined);
     assert.equal((await submitReadonly(validateFormInput, { type: 'radio', value: 'b', checked: true })).value, 'b');
     assert.equal((await submitReadonly(validateFormInput, { type: 'radio', value: 'b', checked: true }, 'a')).value, 'a');
+});
+
+async function submitRadios(options, picked) {
+    const body = new FormData();
+    body.set('field', picked);
+
+    const request = new Request('http://site.test', { method: 'POST', body });
+    const bind = Bind({});
+    for (const value of options) {
+        await validateFormInput({ props: { type: 'radio', name: 'field', value }, request, locals: {} }, bind, '');
+    }
+    bind.__finishFormValidation();
+    return { value: bind.field, errors: bind.errors.length };
+}
+
+test('every radio option can be picked, and only them', async () => {
+    for (const picked of ['a', 'b', 'c']) {
+        assert.deepEqual(await submitRadios(['a', 'b', 'c'], picked), { value: picked, errors: 0 });
+    }
+    assert.deepEqual(await submitRadios([1, 2], '2'), { value: '2', errors: 0 });
+    assert.deepEqual(await submitRadios(['a', 'b'], 'z'), { value: undefined, errors: 1 });
+});
+
+test('a radio is checked by the bound value and keeps its own value', () => {
+    const render = (value, bound, checked) => inputReturnValueAttr({ props: { type: 'radio', name: 'field', value, checked } }, Bind(bound));
+
+    assert.deepEqual(render('a', { field: 'b' }, true), { checked: false });
+    assert.deepEqual(render('b', { field: 'b' }), { checked: true });
+    assert.deepEqual(render(2, { field: '2' }), { checked: true });
+    assert.deepEqual(render('a', {}, true), { checked: true });
 });
 
 test('values can not break out of the script tag', () => {
