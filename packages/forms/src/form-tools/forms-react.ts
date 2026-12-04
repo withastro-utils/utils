@@ -35,6 +35,11 @@ export default class FormsReact {
      * @param timeoutSec - timeout in seconds
      */
     public redirectTimeoutSeconds(location: string, timeoutSec = 2) {
+        const { protocol } = new URL(location, 'http://example.com');
+        if (protocol === 'javascript:') {
+            throw new Error('redirectTimeoutSeconds can not redirect to a "javascript:" URL');
+        }
+
         this.scriptToRun += `
             setTimeout(function() {
                 window.location.href = new URL(${this._toScriptValue(location)}, window.location.href).href;

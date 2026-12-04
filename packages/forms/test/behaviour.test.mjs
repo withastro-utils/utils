@@ -3,8 +3,9 @@ import test from 'node:test';
 import jwt from 'jsonwebtoken';
 import { z } from 'zod';
 import Bind from '../dist/components-control/form-utils/bind-form.js';
-import { toPatternAttribute, validateFormInput } from '../dist/components-control/input-parse.js';
-import { getOptionText } from '../dist/components-control/select.js';
+import { inputReturnValueAttr, toPatternAttribute, validateFormInput } from '../dist/components-control/input-parse.js';
+import { parseFormData } from '../dist/form-tools/post.js';
+import { getOptionText, validateSelect } from '../dist/components-control/select.js';
 import { createFormToken } from '../dist/form-tools/csrf.js';
 import FormsReact from '../dist/form-tools/forms-react.js';
 import astroForms from '../dist/middleware.js';
@@ -111,4 +112,85 @@ test('a date limit given as a Date accepts the day the browser accepts', async (
     const bind = await submit('2026-01-31', undefined, { type: 'date', min: limit, max: limit });
 
     assert.deepEqual(bind.errors, []);
+});
+
+test('replacing the session object is saved with the same CSRF secret', async () => {
+    const context = { locals: {}, request: new Request('http://site.test/'), cookies: { get: () => ({ value: sessionCookie(1) }) }, props: {} };
+    const response = await middleware(context, async () => {
+        context.locals.session = { user: 'new' };
+        return new Response('<p>', { headers: { 'content-type': 'text/html' } });
+    });
+
+    const [cookie] = response.headers.getSetCookie();
+    assert.deepEqual(jwt.verify(cookie.match(/session=([^;]+)/)[1], secret).session, { user: 'new', 'request-validation-secret': 'kept' });
+});
+
+test('a redirect response with fixed headers still gets the session cookie', async () => {
+    const context = { locals: {}, request: new Request('http://site.test/'), cookies: { get: () => ({ value: sessionCookie(5) }) }, props: {} };
+    const response = await middleware(context, async () => {
+        context.locals.forms.overrideResponse = Response.redirect('http://site.test/next');
+        return new Response('<p>', { headers: { 'content-type': 'text/html' } });
+    });
+
+    assert.equal(response.status, 302);
+    assert.equal(response.headers.get('location'), 'http://site.test/next');
+    assert.equal(response.headers.getSetCookie().length, 1);
+});
+
+test('a required checkbox must be checked', async () => {
+    const check = async (required, sent) => {
+        const body = new FormData();
+        if (sent) body.set('field', sent);
+        const bind = Bind({});
+        const request = new Request('http://site.test', { method: 'POST', body });
+        await validateFormInput({ props: { name: 'field', type: 'checkbox', required }, request, locals: {} }, bind, '');
+        return [bind.errors.length, bind.field];
+    };
+
+    assert.deepEqual(await check(true), [1, undefined]);
+    assert.deepEqual(await check(true, 'on'), [0, true]);
+    assert.deepEqual(await check(false), [0, false]);
+});
+
+test('a password is not written back to the page', () => {
+    assert.deepEqual(inputReturnValueAttr({ props: { type: 'password', name: 'p' } }, { p: 'hunter2' }), {});
+});
+
+test('a body that is not a form is read as an empty form', async () => {
+    const request = new Request('http://site.test', { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' });
+
+    assert.deepEqual([...await parseFormData(request)], []);
+});
+
+test('a broken date limit refuses the value, an empty one is ignored', async () => {
+    const errors = async min => {
+        const body = new URLSearchParams({ field: '1900-01-01' });
+        const request = new Request('http://site.test', { method: 'POST', body });
+        const bind = new Bind();
+        await validateFormInput({ props: { name: 'field', type: 'date', min }, request, locals: {} }, bind, '');
+        return bind.errors.length;
+    };
+
+    assert.equal(await errors(new Date('bad')), 1);
+    assert.equal(await errors(''), 0);
+});
+
+test('a boolean value ticks a checkbox by default, a text value does not', () => {
+    const render = (props, bound = {}) => inputReturnValueAttr({ props: { type: 'checkbox', name: 'field', ...props } }, bound);
+    assert.deepEqual(render({ value: true }), { checked: true });
+    assert.deepEqual(render({ value: false }), { checked: false });
+    assert.deepEqual(render({ value: 'yes' }), { checked: undefined });
+    assert.deepEqual(render({ value: true }, { field: false }), { checked: false });
+});
+
+test('an empty choice in a number or date select is not 0 or 1970', async () => {
+    for (const type of ['number', 'date']) {
+        for (const multiple of [false, true]) {
+            const body = new URLSearchParams({ field: '' });
+            const request = new Request('http://site.test', { method: 'POST', body });
+            const bind = new Bind();
+            await validateSelect({ props: { name: 'field', type, multiple }, request, locals: {} }, bind, '');
+            assert.deepEqual(bind.field, multiple ? [] : null);
+        }
+    }
 });

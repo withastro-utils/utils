@@ -1,5 +1,6 @@
 import type { AstroGlobalLike } from './utils.js';
 import {randomUUID} from 'node:crypto';
+import {isDeepStrictEqual} from 'node:util';
 import { DEFAULT_SETTINGS as DEFAULT_SETTINGS_CSRF, ensureValidationSecret } from './form-tools/csrf.js';
 import { JWTSession } from './jwt-session.js';
 import { FORM_OPTIONS, type FormsSettings } from './settings.js';
@@ -45,7 +46,12 @@ export default function astroForms(settings: Partial<FormsSettings> = {}) {
     return async function onRequest({ locals, request, cookies, props }: AstroGlobalLike, next: () => Promise<Response>) {
         const likeAstro = { locals, request, cookies, props };
         const session = new JWTSession(cookies);
-        locals.session = session.sessionData;
+        Object.defineProperty(locals, 'session', {
+            configurable: true,
+            enumerable: true,
+            get: () => session.sessionData,
+            set: data => session.replace(data),
+        });
         const forms = locals.forms = new FormsReact(likeAstro);
         await ensureValidationSecret(likeAstro);
 
@@ -53,14 +59,18 @@ export default function astroForms(settings: Partial<FormsSettings> = {}) {
             FORM_OPTIONS: FORM_OPTIONS,
             bindGlobalState: {},
             rootContext: {},
-            activeGeneratedIds: new Set()
+            activeGeneratedIds: new Set(),
+            executedButtons: new Set()
         };
 
+        const sessionBeforePage = structuredClone(session.sessionData);
         try {
             const response = await next();
             const isHTML = response.headers.get('Content-Type')?.includes('text/html');
             if (locals.webFormOff || !isHTML) {
-                return response;
+                // A new secret or a renewal alone stays out, a shared cache could keep that cookie
+                const isChanged = !isDeepStrictEqual(session.sessionData, sessionBeforePage);
+                return isChanged ? session.addCookie(response) : response;
             }
 
             const content = await response.text();
@@ -70,9 +80,7 @@ export default function astroForms(settings: Partial<FormsSettings> = {}) {
                 throw new Error('Astro.locals.forms.overrideResponse must be a Response instance');
             }
 
-            session.setCookieHeader(newResponse.headers);
-
-            return newResponse;
+            return session.addCookie(newResponse);
         } catch (error: any) {
             if (!(error instanceof ThrowOverrideResponse)) {
                 throw error;
@@ -83,8 +91,7 @@ export default function astroForms(settings: Partial<FormsSettings> = {}) {
                 throw new Error('ThrowOverrideResponse.response must be a Response instance');
             }
 
-            session.setCookieHeader(newResponse.headers);
-            return newResponse;
+            return session.addCookie(newResponse);
         }
     };
 }

@@ -2,6 +2,8 @@ import {withLock} from 'lifecycle-utils';
 import {type AstroGlobalLike, type ExtendedRequest} from '../utils.js';
 import {validateFrom} from './csrf.js';
 
+const FORM_CONTENT_TYPE = /^(multipart\/form-data|application\/x-www-form-urlencoded)/i;
+
 
 export function isPost(astro: AstroGlobalLike){
     return astro.request.method === "POST";
@@ -9,7 +11,8 @@ export function isPost(astro: AstroGlobalLike){
 
 export async function parseFormData(request: ExtendedRequest): Promise<FormData> {
     return await withLock([request, 'formData'], async () => {
-        const formData = await request.formData();
+        const isForm = FORM_CONTENT_TYPE.test(request.headers.get('content-type') ?? '');
+        const formData = isForm ? await request.formData() : new FormData();
         request.formData = () => Promise.resolve(formData);
 
         return formData;

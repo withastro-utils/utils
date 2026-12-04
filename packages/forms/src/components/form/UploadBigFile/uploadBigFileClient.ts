@@ -120,6 +120,16 @@ async function uploadBigFile(fileId: string, file: File, progressCallback: Progr
     const totalSize = file.size;
     const totalChunks = Math.ceil(totalSize / options.chunkSize);
 
+    const slicePart = (i: number) => file.slice(i * options.chunkSize, (i + 1) * options.chunkSize);
+    const sendPart = (i: number, onProgress: ProgressCallback = () => {}) => uploadChunkWithXHR(slicePart(i), {
+        uploadId: fileId,
+        uploadSize: totalSize,
+        part: i + 1,
+        total: totalChunks,
+        fileName: file.name,
+        fileType: file.type,
+    }, onProgress);
+
     const activeChunks = new Set<Promise<void>>();
     const activeLoads = new Map<number, number>();
     let finishedSize = 0;
@@ -134,33 +144,16 @@ async function uploadBigFile(fileId: string, file: File, progressCallback: Progr
             await Promise.all(activeChunks);
         }
 
-        const start = i * options.chunkSize;
-        const end = Math.min(totalSize, start + options.chunkSize);
-        const chunk = file.slice(start, end);
-
-        const info = {
-            uploadId: fileId,
-            uploadSize: totalSize,
-            part: i + 1,
-            total: totalChunks,
-        };
-
         const stopRetrying = new AbortController();
         const uploadPromiseWithRetry = retry(async () => {
-            const upload = await uploadChunkWithXHR(chunk, info, (loaded) => {
+            const response: any = await sendPart(i, (loaded) => {
                 activeLoads.set(i, loaded);
                 const loadedSize = Array.from(activeLoads.values()).reduce((a, b) => a + b, 0);
                 progressCallback(finishedSize + loadedSize, totalSize);
             });
-
-            const response: any = await upload;
-            if (response?.missingChunks && activeChunks.size < options.parallelChunks) {
-                const promises: Promise<any>[] = [];
-                for (const chunk of response.missingChunks) {
-                    const { promise } = await uploadChunk(chunk - 1);
-                    promises.push(promise);
-                }
-                await Promise.all(promises);
+            // Sent right away, waiting for a free slot would wait for this chunk itself
+            for (const part of response?.missingChunks ?? []) {
+                await sendPart(part - 1);
             }
 
             if (!response?.ok) {
@@ -173,11 +166,10 @@ async function uploadBigFile(fileId: string, file: File, progressCallback: Progr
             .then(() => {
                 activeLoads.delete(i);
                 activeChunks.delete(uploadPromiseWithRetry);
-                finishedSize += chunk.size;
+                finishedSize += slicePart(i).size;
             });
 
         activeChunks.add(uploadPromiseWithRetry);
-        return { promise: uploadPromiseWithRetry };
     };
 
     for (let i = 0; i < totalChunks; i++) {
@@ -300,7 +292,7 @@ type RetryOptions = {
 
 async function retry(fn: () => Promise<void>, options: RetryOptions = {retries: 5, delay: 1000}) {
     let attempts = 0;
-    while (attempts < options.retries) {
+    while (true) {
         try {
             await fn();
             return;

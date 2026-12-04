@@ -4,6 +4,7 @@ import { validateFormInput } from '../../components-control/input-parse.js';
 import { validateFrom } from '../../form-tools/csrf.js';
 import type { Component, ComponentProps, ModifyDeep } from '../../utils.js';
 import { getProperty } from 'dot-prop';
+import { decodeHTML } from 'entities';
 import { addOnSubmitClickEvent } from '../../form-tools/events.js';
 import { MissingNamePropError } from '../../errors/MissingNamePropError.js';
 import type { ZodType } from 'zod';
@@ -35,10 +36,13 @@ if (!Astro.props.disabled && method === 'POST' && (await validateFrom(Astro))) {
     await validateFormInput(Astro, bind, parentBindId);
 }
 
-const { as: asComponent = 'textarea', props: componentProps, value: defaultValue, onSubmitClick = onSubmitClickGlobal, __astroForms, ...props } = Astro.props;
+const { as: asComponent = 'textarea', props: componentProps, value: defaultValue, onSubmitClick = onSubmitClickGlobal, validate: _validate, __astroForms, ...props } = Astro.props;
 addOnSubmitClickEvent(onSubmitClick, props);
 
-const value = getProperty(bind, Astro.props.name, (await Astro.slots.render('default')) ?? defaultValue);
+const slot = await Astro.slots.render('default');
+// Slot content arrives escaped, and is escaped again when rendered
+const slotText = slot == null ? undefined : decodeHTML(String(slot));
+const value = getProperty(bind, Astro.props.name, slotText ?? defaultValue);
 
 const Component = asComponent as any;
 ---

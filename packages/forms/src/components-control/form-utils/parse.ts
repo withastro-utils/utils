@@ -66,11 +66,11 @@ function parseFormDate(date: Date | string, type?: DateTypes) {
 export function parseDate(about: AboutFormName, type: DateTypes, min?: string | Date, max?: string | Date) {
     let date = z.date();
 
-    if (min != null) {
+    if (min != null && min !== '') {
         date = date.min(parseFormDate(min, type));
     }
 
-    if (max != null) {
+    if (max != null && max !== '') {
         date = date.max(parseFormDate(max, type));
     }
 
@@ -162,7 +162,8 @@ async function isBigFile(value: string) {
     const filePath = path.join(tempDirectory, data.id);
     try {
         const fileSize = await BigFile.loadFileSize(filePath);
-        return new BigFile(data.name, filePath, fileSize);
+        const fileName = path.basename(data.name).replace(/^\.\.?$/, '_');
+        return new BigFile(fileName, filePath, fileSize);
     } catch { }
 }
 

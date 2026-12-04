@@ -30,8 +30,7 @@ const { bind, executeAfter, elementsState, tempValues, buttonIds, settings, bind
 const elementPropsState = elementsState || tempValues;
 const metadata = getAstroFormsMetadata(Astro)!;
 
-const fullBindId = parentBindId + metadata.id;
-const buttonUniqueId = connectId ?? fullBindId;
+const buttonUniqueId = parentBindId + (connectId || metadata.id);
 const releaseGeneratedId = claimGeneratedId(Astro, buttonUniqueId, !connectId && !!metadata.generated, 'BButton');
 
 let innerText: any;
@@ -56,7 +55,7 @@ const allProps = {
 };
 
 // add this button to list of button for the default submit action
-if (buttonIds && !allProps.disabled) {
+if (buttonIds && !allProps.disabled && !allProps.remove) {
     const buttonIndex = buttonIds.push([buttonUniqueId, allProps.id, whenFormOK]) - 1;
     if (!context.renderForm) {
         buttonOrderMarker = `<!--astro-forms-button:${buttonIndex}-->`;
@@ -71,10 +70,13 @@ async function executeFormAction(callback: Function = onClick) {
     }
 
     const checkFormValidation = (whenFormOK && !bind?.errors.length) || !whenFormOK;
-    if (checkFormValidation && validAction) {
+    const { executedButtons } = Astro.locals.__formsInternalUtils;
+    if (checkFormValidation && validAction && !executedButtons.has(buttonUniqueId)) {
         const originalProps = objectAssignDeep({}, { ...props, extra: null });
 
-        if (!allProps.disabled) {
+        if (!allProps.disabled && !allProps.remove) {
+            // A slot can be rendered twice, one click must not run twice
+            executedButtons.add(buttonUniqueId);
             await Astro.locals.forms.___runWithSettings(settings, () => callback.call(allProps));
         }
 

@@ -30,7 +30,7 @@ function containsAwait(node: any): boolean {
     if (!node || typeof node !== 'object') return false;
     if (node.type === 'AwaitExpression') return true;
     // Nested functions own their awaits; they don't make this expression async.
-    if (['ArrowFunctionExpression', 'FunctionExpression', 'FunctionDeclaration'].includes(node.type)) return false;
+    if (isFunction(node)) return false;
     let found = false;
     visitChildren(node, child => { if (!found) found = containsAwait(child); });
     return found;
@@ -42,12 +42,41 @@ function createId(root: string, moduleId: string, node: any): string {
     return JSON.stringify(digest.slice(0, GENERATED_ID_LENGTH));
 }
 
+function isFunction(node: any): boolean {
+    return ['ArrowFunctionExpression', 'FunctionExpression', 'FunctionDeclaration'].includes(node.type);
+}
+
 function getMapCallback(node: any): any | undefined {
     if (node.type !== 'CallExpression' || node.callee?.type !== 'MemberExpression' || node.callee.computed) return;
-    if (node.callee.property?.type !== 'Identifier' || node.callee.property.name !== 'map') return;
+    const method = node.callee.property?.name;
+    const isArrayFrom = method === 'from' && node.callee.object.name === 'Array';
+    if (!isArrayFrom && method !== 'map' && method !== 'flatMap') return;
 
-    const callback = node.arguments[0];
-    if (callback?.type === 'ArrowFunctionExpression' || callback?.type === 'FunctionExpression') return callback;
+    const callback = node.arguments[isArrayFrom ? 1 : 0];
+    if (callback && isFunction(callback)) return callback;
+}
+
+function getRootName(node: any): string | undefined {
+    if (node.type === 'MemberExpression') return getRootName(node.object);
+    return node.name;
+}
+
+function findChangedNames(node: any, names: Set<string>): Set<string> {
+    if (!node || typeof node !== 'object' || isFunction(node) || node.type === 'TaggedTemplateExpression') return names;
+    if (node.type === 'AssignmentExpression' || node.type === 'UpdateExpression') {
+        const name = getRootName(node.left ?? node.argument);
+        if (name) names.add(name);
+    }
+    visitChildren(node, child => findChangedNames(child, names));
+    return names;
+}
+
+function usesAnyName(node: any, names: Set<string>): boolean {
+    if (!node || typeof node !== 'object') return false;
+    if (node.type === 'Identifier') return names.has(node.name);
+    let found = false;
+    visitChildren(node, child => { found ||= usesAnyName(child, names); });
+    return found;
 }
 
 function createGeneratedName(code: string, node: any, suffix: string): string {
@@ -84,18 +113,27 @@ function createMapSuffix(indices: string[]): string {
 }
 
 export function rewriteFormIds(source: MagicString, code: string, id: string, root: string, imports: ImportedComponents, ast: any): void {
-    const visit = (node: any, mapIndices: string[] = []): void => {
+    // changedNames starts only inside markup, the component itself assigns names like "form.on.newState"
+    const visit = (node: any, mapIndices: string[] = [], changedNames?: Set<string>): void => {
         if (!node || typeof node !== 'object') return;
 
+        if (changedNames && isFunction(node) && node.body.type === 'BlockStatement') {
+            changedNames = findChangedNames(node.body, new Set(changedNames));
+        }
+
         if (node.type === 'TaggedTemplateExpression' && imports.renderTemplates.has(node.tag.name)) {
+            changedNames ??= new Set();
             // Astro eagerly evaluates slot callbacks. Defer expressions until the
             // provider renders them, including conditions on the first form pass.
             for (const expression of node.quasi.expressions) {
                 // Literals need no deferral. Function children already defer execution
                 // and are Astro's render-prop API; keep their arguments.
                 if (['Literal', 'ArrowFunctionExpression', 'FunctionExpression'].includes(expression.type)) continue;
-                source.prependLeft(expression.start, containsAwait(expression) ? '(async () => (' : '(() => (');
-                source.appendRight(expression.end, '))');
+                if (usesAnyName(expression, changedNames)) continue;
+                // A render prop passed by name still receives its arguments
+                const opening = '(...$$args) => $$renderProp((';
+                source.prependLeft(expression.start, containsAwait(expression) ? `(async ${opening}` : `(${opening}`);
+                source.appendRight(expression.end, '), $$args))');
             }
         }
 
@@ -108,10 +146,10 @@ export function rewriteFormIds(source: MagicString, code: string, id: string, ro
         const mapCallback = getMapCallback(node);
         if (mapCallback) {
             const mapIndex = getMapIndex(source, code, mapCallback);
-            visit(node.callee, mapIndices);
+            visit(node.callee, mapIndices, changedNames);
             for (let index = 0; index < node.arguments.length; index++) {
-                const childIndices = index === 0 && mapIndex ? [...mapIndices, mapIndex] : mapIndices;
-                visit(node.arguments[index], childIndices);
+                const childIndices = node.arguments[index] === mapCallback && mapIndex ? [...mapIndices, mapIndex] : mapIndices;
+                visit(node.arguments[index], childIndices, changedNames);
             }
             return;
         }
@@ -128,7 +166,7 @@ export function rewriteFormIds(source: MagicString, code: string, id: string, ro
             node.type === 'CallExpression' &&
             imports.renderFunctions.has(node.callee.name);
         if (!isRenderComponentCall) {
-            visitChildren(node, child => visit(child, mapIndices));
+            visitChildren(node, child => visit(child, mapIndices, changedNames));
             return;
         }
 
@@ -146,7 +184,7 @@ export function rewriteFormIds(source: MagicString, code: string, id: string, ro
         source.prependLeft(props.start, `${CREATE_PROPS}(${component},`);
         source.appendRight(props.end, `,$$props.__astroForms,${componentId},${mapSuffix}${helperOptions})`);
 
-        for (const argument of node.arguments) visit(argument, mapIndices);
+        for (const argument of node.arguments) visit(argument, mapIndices, changedNames);
     };
 
     visit(ast);

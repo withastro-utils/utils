@@ -118,7 +118,7 @@ export default class ViewStateManager {
     }
 
     public async loadState() {
-        if (!this.useState || this._astro.request.method !== 'POST') {
+        if (this._astro.request.method !== 'POST') {
             return false;
         }
 

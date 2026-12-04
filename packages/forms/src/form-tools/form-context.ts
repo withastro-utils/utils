@@ -65,6 +65,10 @@ export function withoutAstroFormsMetadata(props: Record<string, any>): Record<st
     return attributes;
 }
 
+export function renderProp(value: any, args: unknown[]) {
+    return args.length && typeof value === 'function' ? value(...args) : value;
+}
+
 export function getAstroFormsMetadata(astro: AstroGlobalLike): AstroFormsMetadata | undefined {
     return astro.props.__astroForms?.();
 }

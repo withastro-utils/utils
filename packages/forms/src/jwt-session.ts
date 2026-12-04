@@ -28,6 +28,14 @@ export class JWTSession {
         } catch { }
     }
 
+    // The CSRF secret stays, forms already on the page were created for it
+    replace(sessionData: any) {
+        const secretKey = FORM_OPTIONS.csrf!.sessionFiled;
+        const secret = this.sessionData[secretKey];
+        this.sessionData = sessionData ?? {};
+        this.sessionData[secretKey] ??= secret;
+    }
+
     private save() {
         const unchanged = isDeepStrictEqual(this.sessionData, this.lastData);
         if (unchanged && !this.needsRenewal) return;
@@ -43,10 +51,15 @@ export class JWTSession {
         });
     }
 
-    setCookieHeader(headers: Headers) {
+    addCookie(response: Response) {
         this.save();
-        if(this.stringifyCookie){
-            headers.append('Set-Cookie', this.stringifyCookie);
+        if (!this.stringifyCookie) {
+            return response;
         }
+
+        // The headers of Response.redirect() and fetch() responses can not be changed
+        const copy = new Response(response.body, response);
+        copy.headers.append('Set-Cookie', this.stringifyCookie);
+        return copy;
     }
 }

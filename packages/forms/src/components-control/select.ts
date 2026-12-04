@@ -31,8 +31,15 @@ export async function validateSelect(astro: AstroGlobalLike, bind: BindForm<any>
         return getSelectValueFromBind(bind, astro);
     }
 
-    const parseValue = (await getFormMultiValue(astro.request, bindId + name)).map(String);
+    let parseValue = (await getFormMultiValue(astro.request, bindId + name)).map(String);
+    // An empty choice would become 0, or 1970 for a date
+    if (required || type === 'number' || type === 'date') {
+        parseValue = parseValue.filter(value => value !== '');
+    }
     const aboutSelect = new AboutFormName(bind, name, parseValue, errorMessage);
+    if (!parseValue.length) {
+        aboutSelect.formValue = multiple ? [] : null;
+    }
 
     if (!validateRequire(aboutSelect, required)) {
         aboutSelect.setValue();

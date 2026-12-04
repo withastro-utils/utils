@@ -25,6 +25,6 @@ if (!Astro.props.disabled && method === 'POST' && (await validateFrom(Astro))) {
 const Component = asComponent as any;
 ---
 
-<Component selected={!Astro.props.disabled && stringifySelectedOptions.includes(stringifyOptionValue)} value={hasValue ? stringifyOptionValue : undefined} {...props} {...componentProps}>
+<Component selected={Astro.props.disabled ? selected : stringifySelectedOptions.includes(stringifyOptionValue)} value={hasValue ? stringifyOptionValue : undefined} {...props} {...componentProps}>
     <Fragment set:html={htmlSlot} />
 </Component>

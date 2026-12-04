@@ -16,7 +16,8 @@ const monday = { formValue: '2026-W01', catchParse() {} };
 parseDate(monday, 'week');
 
 const shown = value => inputReturnValueAttr({ props: { type: 'date', name: 'd' } }, { d: value }).value;
-console.log(JSON.stringify({ roundTrip, monday: monday.formValue.toDateString(), localDates: [shown(new Date(2026, 0, 31)), shown(new Date(2026, 0, 31, 23, 30))] }));
+const newYear = inputReturnValueAttr({ props: { type: 'week', name: 'd' } }, { d: new Date('2024-01-01') }).value;
+console.log(JSON.stringify({ newYear, roundTrip, monday: monday.formValue.toDateString(), localDates: [shown(new Date(2026, 0, 31)), shown(new Date(2026, 0, 31, 23, 30))] }));
 `;
 
 const run = zone => JSON.parse(execFileSync(process.execPath, ['--input-type=module', '-e', script], { env: { ...process.env, TZ: zone }, encoding: 'utf8' }));
@@ -27,6 +28,7 @@ for (const zone of ['Asia/Jerusalem', 'America/New_York', 'Pacific/Kiritimati', 
 
         assert.deepEqual(result.roundTrip, ['2026-01-31', '2026-03', '2027-W01', '2026-01-31T10:30', '10:30']);
         assert.equal(result.monday, 'Mon Dec 29 2025');
+        assert.equal(result.newYear, '2024-W01');
         assert.deepEqual(result.localDates, ['2026-01-31', '2026-01-31']);
     });
 }

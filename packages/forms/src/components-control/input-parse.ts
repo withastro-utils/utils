@@ -8,10 +8,11 @@ import { validateFunc, validateRequire, validateStringPatters } from './form-uti
 import { getProperty, setProperty } from 'dot-prop';
 import { ZodType } from 'zod';
 import { format } from 'date-fns/format';
+import { parseISO } from 'date-fns/parseISO';
 
 const OK_NOT_STRING_VALUE = ['checkbox', 'file'] as const;
-const OK_INPUT_VALUE_NULL = ['checkbox'] as const;
 const DAY_IN_MS = 86400000;
+const TYPES_WITHOUT_TEXT = ['number', 'range', 'int', 'date', 'datetime-local', 'month', 'week', 'time', 'json'];
 
 type InputTypes =
     | 'button'
@@ -62,9 +63,12 @@ export async function validateFormInput(astro: AstroGlobalLike, bind: BindForm<a
     const aboutInput = new AboutFormName(bind, name, parseValue, errorMessage);
 
     // validate filed exits
-    if (!OK_INPUT_VALUE_NULL.includes(type) && !validateRequire(aboutInput, required)) {
+    const mayBeMissing = type === 'checkbox' && !required;
+    if (!mayBeMissing && !validateRequire(aboutInput, required)) {
         if (type === 'file') {
             parseEmptyFiles(aboutInput, astro);
+        } else if (TYPES_WITHOUT_TEXT.includes(type)) {
+            aboutInput.formValue = null;
         }
         aboutInput.setValue();
         return;
@@ -160,7 +164,7 @@ function stringifyCustomValue(date?: Date | string, dateStep?: string, type?: Ex
         case 'month':
             return toCalendarDate(date).slice(0, 7);
         case 'week':
-            return format(date, WEEK_FORMAT);
+            return format(parseISO(toCalendarDate(date)), WEEK_FORMAT);
         case 'datetime-local':
             return `${ toLocalDate(date) }T${ formatTime(date, dateStep) }`;
         case 'time':
@@ -242,11 +246,15 @@ export function inputReturnValueAttr(astro: AstroGlobalLike, bind: BindForm<any>
     const max = stringifyCustomValue(astro.props.max, astro.props.step, astro.props.type);
 
     switch (astro.props.type as ExtendedInputTypes) {
-        case 'checkbox':
-            return { checked: value ?? astro.props.checked };
+        case 'checkbox': {
+            const { value: boxValue, checked } = astro.props;
+            const defaultChecked = typeof boxValue === 'boolean' ? boxValue : checked;
+            return { checked: getProperty(bind, astro.props.name, defaultChecked) };
+        }
         case 'radio':
             return { checked: isRadioChecked(astro, bind) };
         case 'file':
+        case 'password':
             return {};
     }
 

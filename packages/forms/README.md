@@ -130,7 +130,15 @@ Generated identities distinguish controls rendered from the same source location
 
 View state is encrypted and authenticated, works only for the visitor, page and form it was created for, and expires after `forms.viewStateMaxAge` (3 days). A rejected state runs no actions and shows `forms.viewStateRejectedMessage`. A genuine state can still be older than a permission change, so check permissions inside your actions.
 
-View state and sessions serve different purposes. Sessions are signed, not encrypted; use application storage for durable data. By default a session lasts 7 days, and a page visit renews it once half of that time has passed. Keep passwords out of persisted view state.
+View state and sessions serve different purposes. Sessions are signed, not encrypted; use application storage for durable data. By default a session lasts 7 days, and a page visit renews it once half of that time has passed. A response that is not a page, like an API route or a redirect, saves the session only when you changed it. Keep passwords out of persisted view state.
+
+Good to know:
+
+- Password inputs are never filled back with the submitted value.
+- Lists built with `.map()`, `.flatMap()` or `Array.from()` get their own identities. For rows built another way, like a render prop or a loop, give each button a `connectId` and each form a `key`.
+- The name of an uploaded file comes from the user, do not use it as a path.
+- A `pattern` is also given to the browser, which ignores it if a `-` inside `[...]` is not escaped: write `/^[a-z.\-]+$/`.
+- With Astro 7, parts of the page outside the submitted form can show the data from before its action. Redirect after an action that changes them, like a login.
 
 ## Support Astro Utils
 

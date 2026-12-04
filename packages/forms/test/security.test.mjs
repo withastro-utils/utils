@@ -12,6 +12,7 @@ import FormsReact from '../dist/form-tools/forms-react.js';
 import { inputReturnValueAttr, validateFormInput } from '../dist/components-control/input-parse.js';
 import { validateSelect } from '../dist/components-control/select.js';
 import { JWTSession } from '../dist/jwt-session.js';
+import { parseFormData } from '../dist/form-tools/post.js';
 import astroForms from '../dist/middleware.js';
 import { FORM_OPTIONS } from '../dist/settings.js';
 
@@ -94,10 +95,9 @@ test('a short secret is refused', () => {
 test('a session lasts 7 days by default', () => {
     const session = new JWTSession({ get: () => undefined });
     session.sessionData.user = 'a';
-    const headers = new Headers();
-    session.setCookieHeader(headers);
+    const response = session.addCookie(new Response());
 
-    const cookie = headers.get('set-cookie');
+    const cookie = response.headers.get('set-cookie');
     const token = cookie.split(';')[0].split('=')[1];
     const { iat, exp } = JSON.parse(Buffer.from(token.split('.')[1], 'base64url'));
     assert.equal(exp - iat, 60 * 60 * 24 * 7);
@@ -275,3 +275,35 @@ test('a folder removed during the size check does not stop the process', () => w
 
     assert.equal(response.ok, true);
 }));
+
+test('a form can be read more than once', async () => {
+    const multipart = new FormData();
+    multipart.set('a', '1');
+
+    for (const body of [new URLSearchParams({ a: '1' }), multipart]) {
+        const request = new Request('http://site.test', { method: 'POST', body });
+
+        assert.equal((await parseFormData(request)).get('a'), '1');
+        assert.equal((await parseFormData(request)).get('a'), '1');
+        assert.equal((await request.formData()).get('a'), '1');
+    }
+});
+
+test('a session change is saved on a response that is not HTML', async () => {
+    const onRequest = astroForms({ secret: 'x'.repeat(32) });
+    const locals = {};
+    const response = await onRequest(
+        { locals, request: new Request('http://site.test'), cookies: { get: () => undefined }, props: {} },
+        async () => {
+            locals.session.fingerprint = 'abc';
+            return new Response('ok', { headers: { 'content-type': 'text/plain' } });
+        }
+    );
+
+    assert.match(response.headers.get('set-cookie'), /^session=/);
+    const untouched = await onRequest(
+        { locals: {}, request: new Request('http://site.test'), cookies: { get: () => undefined }, props: {} },
+        async () => new Response('ok', { headers: { 'content-type': 'text/plain' } })
+    );
+    assert.equal(untouched.headers.get('set-cookie'), null);
+});

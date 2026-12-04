@@ -3,7 +3,7 @@ import { parseSync } from 'oxc-parser';
 import { findImportedComponents } from './imports.js';
 import { rewriteFormIds } from './rewrite.js';
 
-const METADATA_IMPORT = 'import {createAstroFormsProps as $$createAstroFormsProps, withoutAstroFormsMetadata as $$withoutAstroFormsMetadata, renderFormScript as $$renderFormScript} from "@astro-utils/forms/internal.js";\n';
+const METADATA_IMPORT = 'import {createAstroFormsProps as $$createAstroFormsProps, withoutAstroFormsMetadata as $$withoutAstroFormsMetadata, renderFormScript as $$renderFormScript, renderProp as $$renderProp} from "@astro-utils/forms/internal.js";\n';
 
 export function formIdTransform(root: string) {
     return {

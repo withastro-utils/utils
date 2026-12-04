@@ -11,8 +11,10 @@ import {validateFrom} from '../../../form-tools/csrf.js';
 import type {AstroGlobalLike} from '../../../utils.js';
 import {getFormValue} from '../../../form-tools/post.js';
 import ThrowOverrideResponse from '../../../throw-action/throwOverrideResponse.js';
+import {BigFile} from './BigFile.js';
 
 const MAX_UPLOAD_CHUNKS = 10_000;
+const UPLOAD_ENTRY_NAME = /^(chunks_)?[\da-f]{8}-[\da-f]{4}-[\da-f]{4}-[\da-f]{4}-[\da-f]{12}$/i;
 
 const zodValidationInfo =
     z.preprocess((str: any, ctx) => {
@@ -30,6 +32,8 @@ const zodValidationInfo =
         uploadSize: z.number().min(1),
         part: z.number().int().min(1).max(MAX_UPLOAD_CHUNKS),
         total: z.number().int().min(1).max(MAX_UPLOAD_CHUNKS),
+        fileName: z.string().optional(),
+        fileType: z.string().optional(),
     }).refine(info => info.part <= info.total));
 
 export type LoadUploadFilesOptions = {
@@ -83,9 +87,10 @@ async function loadUploadFiles(astro: AstroGlobalLike, options: Partial<LoadUplo
 
 async function saveUploadPart(uploadFile: File, info: z.infer<typeof zodValidationInfo>, options: typeof DEFAULT_BIG_FILE_UPLOAD_OPTIONS_SERVER & Partial<LoadUploadFilesOptions>) {
     const { allowUpload, onFinished, maxUploadSize, maxDirectorySize, tempDirectory } = options;
-    const { uploadId, uploadSize, part, total } = info;
+    const { uploadId, uploadSize, part, total, fileName, fileType } = info;
 
-    if (ACTIVE_FINISHED_UPLOADS.has(uploadId)) {
+    const uploadFilePath = path.join(tempDirectory, uploadId);
+    if (ACTIVE_FINISHED_UPLOADS.has(uploadId) || await checkIfFileExists(uploadFilePath)) {
         return Response.json({ ok: true, finished: true });
     }
 
@@ -104,7 +109,8 @@ async function saveUploadPart(uploadFile: File, info: z.infer<typeof zodValidati
     };
 
     if (typeof allowUpload === "function") {
-        if (!await allowUpload(uploadFile, info)) {
+        const namedPart = new File([uploadFile], fileName ?? uploadFile.name, { type: fileType ?? uploadFile.type });
+        if (!await allowUpload(namedPart, info)) {
             return await sendError('File not allowed', true, {retry: false});
         }
     }
@@ -123,16 +129,13 @@ async function saveUploadPart(uploadFile: File, info: z.infer<typeof zodValidati
         return await sendError("Upload size exceeded");
     }
 
-    const uploadFilePath = path.join(tempDirectory, uploadId);
-    if (await checkIfFileExists(uploadFilePath)) {
-        return await sendError("Upload already exists");
-    }
-
-
     const chunkSavePath = path.join(uploadDir, `${part}-${total}`);
     if (!await checkIfFileExists(chunkSavePath)) {
         const buffer = await uploadFile.arrayBuffer();
-        await fs.writeFile(chunkSavePath, Buffer.from(buffer));
+        // A part cut short by a failed write must not count as received
+        const unfinishedPath = chunkSavePath + '.tmp';
+        await fs.writeFile(unfinishedPath, Buffer.from(buffer));
+        await fs.rename(unfinishedPath, chunkSavePath);
     }
 
     if (part !== total) {
@@ -150,9 +153,15 @@ async function saveUploadPart(uploadFile: File, info: z.infer<typeof zodValidati
         return await sendError(`Missing chunks ${missingChunks}, upload failed`, false, { missingChunks });
     }
 
+    const partSizes = await Promise.all(Array.from({ length: total }, (_, i) => BigFile.loadFileSize(path.join(uploadDir, `${i + 1}-${total}`))));
+    const receivedSize = partSizes.reduce((sum, size) => sum + size, 0);
+    if (receivedSize !== uploadSize) {
+        return await sendError('Upload size mismatch');
+    }
+
     ACTIVE_FINISHED_UPLOADS.add(uploadId);
     assembleUpload(uploadDir, uploadFilePath, total)
-        .then(() => onFinished?.(uploadId, files.length))
+        .then(async () => onFinished?.(uploadId, await BigFile.loadFileSize(uploadFilePath)))
         .catch(error => FORM_OPTIONS.logs?.('error', `Big file upload ${uploadId} failed: ${error.message}`))
         .finally(() => ACTIVE_FINISHED_UPLOADS.delete(uploadId));
 
@@ -187,6 +196,10 @@ export async function processBigFileUpload(astro: AstroGlobalLike, options: Part
 async function deleteOldUploads(tempDirectory: string, maxUploadTime: number) {
     const files = await fs.readdir(tempDirectory);
     for (const file of files) {
+        // The directory may hold other files, only uploads are deleted
+        if (!UPLOAD_ENTRY_NAME.test(file)) {
+            continue;
+        }
         const fullPath = path.join(tempDirectory, file);
 
         try {

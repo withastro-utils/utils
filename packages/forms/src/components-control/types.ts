@@ -16,5 +16,6 @@ export type BindContext = {
     newState: boolean
     renderForm?: boolean
     reloadForm?: boolean
+    renderedBy: Set<string>
     viewState?: ViewStateManager
 }

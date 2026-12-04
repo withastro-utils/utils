@@ -32,6 +32,7 @@ declare global {
               bindGlobalState: Record<string | number, BindContext>;
               rootContext: Record<string, any>;
               activeGeneratedIds: Set<string>;
+              executedButtons: Set<string>;
               viewStateRejected?: boolean;
           };
           forms: FormsReact;

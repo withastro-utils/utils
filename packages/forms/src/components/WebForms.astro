@@ -39,7 +39,7 @@ const bigFileClientOptions = Astro.locals.__formsInternalUtils.FORM_OPTIONS.form
 const clientWFS = { loadingClassName, bigFileUploadOptions: bigFileClientOptions, csrf: formRequestToken, preservePageScroll };
 ---
 
-<form method='post' {...props}>
+<form method='post' data-web-forms {...props}>
     {formRequestToken && <input type='hidden' name={formRequestToken.filed} value={formRequestToken.token} />}
     <Fragment set:html={htmlSlot} />
     {clientScript && <script set:html={clientScript} />}
@@ -72,24 +72,26 @@ const clientWFS = { loadingClassName, bigFileUploadOptions: bigFileClientOptions
 
         if (((isMultiLine && event.ctrlKey) || !isMultiLine) && event.key === 'Enter' && !event.isComposing) {
             event.preventDefault();
-            submitByButton(target.getAttribute('data-submit')!);
+            submitByButton(target.getAttribute('data-submit')!, target.closest('form')!);
         }
     };
 
     window.submitForm = function (value: any) {
+        let form = forms[0];
         if (typeof value !== 'string') {
+            form = value.closest('form[data-web-forms]') ?? form;
             value = value.getAttribute('data-submit');
         }
         if (value == null) {
             return console.warn('submitForm: value is null, make sure you pass `this` to this method or an id of the button you want to submit.');
         }
-        submitByButton(value);
+        submitByButton(value, form);
     };
 
-    const form = document.querySelector('form') as HTMLFormElement;
+    const forms = document.querySelectorAll<HTMLFormElement>('form[data-web-forms]');
     let isSubmitting = false;
 
-    function submitByButton(id: string){
+    function submitByButton(id: string, form: HTMLFormElement){
         if(isSubmitting){
             return;
         }
@@ -116,51 +118,54 @@ const clientWFS = { loadingClassName, bigFileUploadOptions: bigFileClientOptions
         restoreState();
     }
 
-    form?.querySelectorAll('button[type="submit"]').forEach(button => {
-        button.addEventListener('click', () => {
-            if (button instanceof HTMLButtonElement === false || (!button.formNoValidate && !form.checkValidity())) return;
+    forms.forEach(form => {
+        form.querySelectorAll('button[type="submit"]').forEach(button => {
+            button.addEventListener('click', () => {
+                if (button instanceof HTMLButtonElement === false || (!button.formNoValidate && !form.checkValidity())) return;
 
-            if (window.clientWFS.loadingClassName) {
-                button.classList.add(window.clientWFS.loadingClassName);
+                if (window.clientWFS.loadingClassName) {
+                    button.classList.add(window.clientWFS.loadingClassName);
+                }
+
+                const allBigUploads = form.querySelectorAll('input[name].big-upload') as NodeListOf<HTMLInputElement>;
+                const uploads = countTotalUploads(allBigUploads);
+                document.dispatchEvent(new CustomEvent('WFSubmitting', { detail: { button, uploads } }));
+
+                if(window.clientWFS.preservePageScroll){
+                    saveState();
+                }
+            });
+        });
+
+        form.addEventListener('submit', event => {
+            if (event.defaultPrevented) return;
+            isSubmitting = true;
+
+            setTimeout(() => {
+                form.querySelectorAll('button[type="submit"]').forEach(button => {
+                    (button as HTMLButtonElement).disabled = true;
+                });
+            }, 0);
+
+            // big files upload
+            const allBigUploads = form.querySelectorAll('input[name].big-upload') as NodeListOf<HTMLInputElement>;
+            const { count } = countTotalUploads(allBigUploads);
+            if (count === 0) return;
+
+            let buttonCallback = '';
+            const { submitter } = event;
+            if (submitter instanceof HTMLButtonElement && submitter.name === 'button-callback') {
+                buttonCallback = submitter.value;
             }
 
-            const allBigUploads = document.querySelectorAll('input[name].big-upload') as NodeListOf<HTMLInputElement>;
-            const uploads = countTotalUploads(allBigUploads);
-            document.dispatchEvent(new CustomEvent('WFSubmitting', { detail: { button, uploads } }));
+            event.preventDefault();
+            event.stopPropagation();
 
-            if(window.clientWFS.preservePageScroll){
-                saveState();
-            }
+            handleUploads(form, allBigUploads, buttonCallback);
         });
     });
 
-    form?.addEventListener('submit', event => {
-        isSubmitting = true;
-
-        setTimeout(() => {
-            form.querySelectorAll('button[type="submit"]').forEach(button => {
-                (button as HTMLButtonElement).disabled = true;
-            });
-        }, 0);
-
-        // big files upload
-        const allBigUploads = document.querySelectorAll('input[name].big-upload') as NodeListOf<HTMLInputElement>;
-        const { count } = countTotalUploads(allBigUploads);
-        if (count === 0) return;
-
-        let buttonCallback = '';
-        const { submitter } = event;
-        if (submitter instanceof HTMLButtonElement && submitter.name === 'button-callback') {
-            buttonCallback = submitter.value;
-        }
-
-        event.preventDefault();
-        event.stopPropagation();
-
-        handleUploads(allBigUploads, buttonCallback);
-    });
-
-    async function handleUploads(allBigUploads: NodeListOf<HTMLInputElement>, clickAfter?: string) {
+    async function handleUploads(form: HTMLFormElement, allBigUploads: NodeListOf<HTMLInputElement>, clickAfter?: string) {
         await uploadAllFiles(allBigUploads);
         finishFormSubmission(form, clickAfter);
     }
