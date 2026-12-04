@@ -129,6 +129,25 @@ test('a HEAD request closes the response stream', async () => {
     assert.equal(response.destroyed, true);
 });
 
+test('a client that leaves before a response without a body is not an error', async () => {
+    const logged = console.error;
+    const errors = [];
+    console.error = error => errors.push(error);
+
+    for (const [method, status] of [['HEAD', 200], ['GET', 204]]) {
+        const abort = new AbortController();
+        const router = new ExpressRoute().route((req, res) => {
+            res.status(status);
+            setTimeout(() => abort.abort(), 10);
+        });
+
+        assert.equal((await router(context({ method, signal: abort.signal }))).status, status);
+    }
+
+    console.error = logged;
+    assert.deepEqual(errors, []);
+});
+
 test('a client that leaves before the first byte closes the response', async () => {
     const abort = new AbortController();
     let closed = false;
@@ -208,7 +227,6 @@ test('both the used and the own validation apply to the next route', async () =>
 test('a client that leaves early does not stop the handlers', async () => {
     const abort = new AbortController();
     let handled = false;
-    let sent = false;
     const slow = async (req, res, next) => { await new Promise(resolve => setTimeout(resolve, 40)); next(); };
     const router = new ExpressRoute().use(slow).route((req, res) => {
         res.sendFile(new URL(import.meta.url).pathname);

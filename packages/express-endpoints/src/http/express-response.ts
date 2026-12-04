@@ -320,7 +320,7 @@ export default class ExpressResponse extends PassThrough {
         // Astro drops the body of a HEAD response without closing it
         const hasNoBody = statuses.empty[this.statusCode] || this.astroContext.request.method === 'HEAD';
         if (hasNoBody) {
-            await this._responseBody.cancel();
+            this.destroy();
         }
 
         const headers = new Headers();
