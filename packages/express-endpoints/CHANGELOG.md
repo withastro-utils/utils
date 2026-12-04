@@ -1,3 +1,19 @@
+# [4.0.0-beta.1](https://github.com/withastro-utils/utils/compare/@astro-utils/express-endpoints@3.0.3...@astro-utils/express-endpoints@4.0.0-beta.1) (2026-12-04)
+
+
+### Bug Fixes
+
+* **express-endpoints:** close cancelled files and handle bad or unanswered requests ([e3e40e1](https://github.com/withastro-utils/utils/commit/e3e40e1058ccdf88000b8b0873d495d7d834ea16))
+* **express-endpoints:** fix redirects, cookies, HEAD requests and types ([4f21302](https://github.com/withastro-utils/utils/commit/4f213022706fc7174334e8e48c4791192b87b126))
+* **express-endpoints:** fix urlencoded bodies, statuses and cookies, add a body limit ([332022a](https://github.com/withastro-utils/utils/commit/332022ae14f8768e45405ad207777e0a22135e45))
+* **express-endpoints:** no false error when a client leaves a response without a body ([d9565f3](https://github.com/withastro-utils/utils/commit/d9565f3da17eaabaa7f9ba450e0d4cc3e9633787))
+* **express-endpoints:** work with content-disposition 1 and 3 ([3fb83a2](https://github.com/withastro-utils/utils/commit/3fb83a27bd8b14dab191664dcdc066de073a3cd5))
+
+
+### BREAKING CHANGES
+
+* **express-endpoints:** urlencoded bodies are plain objects, req.error was removed, broken multipart bodies get a 400 and cookies default to Path=/
+
 ## [3.0.3](https://github.com/withastro-utils/utils/compare/@astro-utils/express-endpoints@3.0.2...@astro-utils/express-endpoints@3.0.3) (2026-10-20)
 
 
