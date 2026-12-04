@@ -1,3 +1,24 @@
+# [5.0.0-beta.1](https://github.com/withastro-utils/utils/compare/@astro-utils/forms@4.0.7...@astro-utils/forms@5.0.0-beta.1) (2026-12-04)
+
+
+### Bug Fixes
+
+* **forms:** accept every radio option and keep radio values ([d5cb665](https://github.com/withastro-utils/utils/commit/d5cb665653a25e32d30863c9903957ac9bc87741))
+* **forms:** default session lasts 7 days, not 19 years ([a3610a9](https://github.com/withastro-utils/utils/commit/a3610a9126065929e5f81e6c097ed3e84333dce1))
+* **forms:** fix button actions, repeated slots, input values and uploads ([b03a1d7](https://github.com/withastro-utils/utils/commit/b03a1d77bdeed9e804092805e1407daee641d3e0))
+* **forms:** fix uploads, dates and input values, renew active sessions ([f437609](https://github.com/withastro-utils/utils/commit/f437609b17f2d8180197fc3ec7b91e2db6c3193f))
+* **forms:** keep islands and server islands working inside BindForm ([0c08e48](https://github.com/withastro-utils/utils/commit/0c08e48d32bbb8a7521b60e97e482dcbbd19fe80))
+* **forms:** keep the server value for readonly inputs ([aa45f55](https://github.com/withastro-utils/utils/commit/aa45f55720382f2a060f30b37ee96ec82e611131))
+* **forms:** refill password inputs and remove null search params ([b30349d](https://github.com/withastro-utils/utils/commit/b30349d343b6eb4e889d354d11ea9615eff1490a))
+* **forms:** require zod 4.6.7 for a security advisory ([a631980](https://github.com/withastro-utils/utils/commit/a631980432d54df4f1dd94cd9eb2b3147d559529))
+* **forms:** secure view state and harden uploads ([385c75f](https://github.com/withastro-utils/utils/commit/385c75fb4ba5775467647e51e8b65f30c6157951))
+* **forms:** stop repeated upload parts from crashing the server ([6e471c1](https://github.com/withastro-utils/utils/commit/6e471c1589183e49c83faaecb3568353015d2115))
+
+
+### BREAKING CHANGES
+
+* **forms:** the secret must be at least 32 characters, and view states from older versions are rejected
+
 ## [4.0.7](https://github.com/withastro-utils/utils/compare/@astro-utils/forms@4.0.6...@astro-utils/forms@4.0.7) (2026-10-30)
 
 
