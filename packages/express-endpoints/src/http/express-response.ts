@@ -1,5 +1,5 @@
 import { APIContext, Props, ValidRedirectStatus } from 'astro';
-import { create as createContentDisposition } from 'content-disposition';
+import * as contentDisposition from 'content-disposition';
 import { stringifySetCookie } from 'cookie';
 import encodeUrl from 'encodeurl';
 import * as oldFs from 'fs';
@@ -32,6 +32,7 @@ type HeaderValue = string | string[] | number;
 type HeaderInput = Record<string, HeaderValue>;
 
 const LIKE_BUFFER = [ArrayBuffer, Buffer, Uint8Array];
+const createContentDisposition = contentDisposition.create ?? (contentDisposition as any).default;
 
 export default class ExpressResponse extends PassThrough {
     private _headers = new Map<string, string[]>();
