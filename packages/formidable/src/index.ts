@@ -1,76 +1,45 @@
 import formidable, {VolatileFile, PersistentFile} from 'formidable';
-import {EventEmitter} from 'node:events';
 import ExtendedFormData, {FormDataValue, FormFile} from './ExtendedFormData.js';
-
-class FormidableRequest extends EventEmitter {
-    headers: { [key: string]: string };
-
-    constructor(request: Request) {
-        super();
-        this.headers = Object.fromEntries(request.headers.entries());
-    }
-
-    pause() {
-    }
-
-    resume() {
-    }
-}
-
-async function readBody(request: Request, sizeLimit: number) {
-    const chunks: Uint8Array[] = [];
-    let received = 0;
-    for await (const chunk of <any>request.body ?? []) {
-        received += chunk.byteLength;
-        if (received > sizeLimit) {
-            return;
-        }
-        chunks.push(chunk);
-    }
-    return Buffer.concat(chunks);
-}
+import UploadForm, {ParsedForm} from './UploadForm.js';
 
 /**
  * Parse form data - urlencoded, multipart and all other plugins of formidable,
- * you can specify witch plugins to use in the options
- * @param request
- * @param options
- * @returns
+ * you can specify which plugins to use in the options
  */
 export default async function parseAstroForm(request: Request, options?: formidable.Options) {
+    const parsed = await new UploadForm(options).parse(request);
     const formData = new ExtendedFormData();
-    const form = formidable(options);
 
-    const formidableRequest = new FormidableRequest(request);
-    let listening: unknown;
-    const parsed = new Promise<any[]>(resolve => {
-        listening = form.parse(<any>formidableRequest, (err, fields, files) => resolve(err ? [] : [fields, files]));
-    });
-
-
-    await listening;
-
-    const { maxFieldsSize, maxTotalFileSize } = (<any>form).options;
-    const mimeType = request.headers.get('content-type')?.split(';')[0] ?? '';
-    const hasFiles = /multipart|octet-stream/i.test(mimeType);
-    const sizeLimit = hasFiles ? maxFieldsSize + maxTotalFileSize : maxFieldsSize;
-    const bodyData = await readBody(request, sizeLimit);
-    if (bodyData) {
-        formidableRequest.emit('data', bodyData);
-        formidableRequest.emit('end');
-    } else {
-        formidableRequest.emit('aborted');
-    }
-
-    // Not inside the callback: an exception there has no caller and stops the process
-    const [fields = {}, files = {}] = await parsed;
-    for (const [key, values] of [...Object.entries(fields), ...Object.entries(files)]) {
-        for (const value of <any[]>[values].flat()) {
-            formData.append(key, value);
-        }
+    if (parsed) {
+        appendFields(formData, parsed.fields);
+        appendFiles(formData, parsed.files);
     }
 
     return formData;
+}
+
+function appendFields(formData: ExtendedFormData, fields: ParsedForm['fields']) {
+    const isObject = fields !== null && typeof fields === 'object' && !Array.isArray(fields);
+    if (!isObject) {
+        return;
+    }
+
+    for (const [name, values] of Object.entries(fields)) {
+        for (const value of [values].flat()) {
+            formData.append(name, value);
+        }
+    }
+}
+
+function appendFiles(formData: ExtendedFormData, files: ParsedForm['files']) {
+    for (const [name, file] of files) {
+        const isEmptyInput = !file.originalFilename && file.size === 0;
+        if (isEmptyInput) {
+            file.destroy();
+        } else {
+            formData.append(name, file);
+        }
+    }
 }
 
 const isFormidableFile = ExtendedFormData.isFormidableFile;
@@ -82,7 +51,7 @@ export type {
 
 export {
     parseAstroForm,
-    VolatileFile, 
+    VolatileFile,
     PersistentFile,
     ExtendedFormData,
     isFormidableFile,
