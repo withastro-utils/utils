@@ -3,6 +3,7 @@ import { APIContext, Props } from 'astro';
 import { parseCookie } from 'cookie';
 import mime from 'mime';
 import ExpressBodyError from './http-errors/express-body-error.js';
+import ExpressError from './http-errors/express-error.js';
 import type { ExpressRouteBodyType } from '../express-route.js';
 import { ExpressRouteBodyOptions } from '../express-route.js';
 import { Accepts } from '@tinyhttp/accepts';
@@ -73,7 +74,14 @@ export default class ExpressRequest {
         this._accepts = new Accepts(this);
 
         if (this._bodyOptions.type && BODY_METHODS.includes(this.method as any)) {
-            await this._parseBody(this._bodyOptions.type);
+            try {
+                await this._parseBody(this._bodyOptions.type);
+            } catch (error) {
+                if (error instanceof ExpressError) {
+                    throw error;
+                }
+                throw new ExpressBodyError('Invalid request');
+            }
         }
     }
 
@@ -130,8 +138,12 @@ export default class ExpressRequest {
             const formData = await this.astroContext.request.formData();
 
             for (const [key, value] of formData) {
+                if (key === '__proto__') {
+                    continue;
+                }
+
                 if (typeof value === 'string') {
-                    if (this.body[key]) {
+                    if (Object.hasOwn(this.body, key)) {
                         if (!Array.isArray(this.body[key])) {
                             this.body[key] = [this.body[key]];
                         }
@@ -144,7 +156,9 @@ export default class ExpressRequest {
                 }
 
                 this.filesOne[key] = value;
-                this.filesMany[key] ??= [];
+                if (!Object.hasOwn(this.filesMany, key)) {
+                    this.filesMany[key] = [];
+                }
                 this.filesMany[key].push(value);
             }
         } catch (error) {

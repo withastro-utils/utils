@@ -1,5 +1,7 @@
 import ExpressRequest from './http/express-request.js';
 import ExpressResponse from './http/express-response.js';
+import ExpressError from './http/http-errors/express-error.js';
+import statuses from 'statuses';
 import { APIRoute } from 'astro';
 import validate, { setGlobalOptions, type CompleteValidationSchema, type ValidationSchema } from 'express-zod-safe';
 import { RequestHandlerParams } from 'express-serve-static-core';
@@ -67,7 +69,13 @@ export default class ExpressRoute {
                 void this._runMiddleware(request, middlewares);
                 return await request._response._createResponseNativeObject();
             } catch (error: any) {
-                return new Response(error.message, { status: error.status ?? 500 });
+                const status = error instanceof ExpressError ? error.code : 500;
+                if (status < 500) {
+                    return new Response(error.message, { status });
+                }
+
+                console.error(error);
+                return new Response(statuses(status) as string, { status });
             }
         };
     }
@@ -107,6 +115,10 @@ export default class ExpressRoute {
                 ).catch(fail);
 
                 if (!await Promise.race([promise, closed])) break;
+            }
+
+            if (!res.headersSent && !res.destroyed) {
+                res.sendStatus(404);
             }
         } finally {
             res.off('close', onClose);

@@ -5,6 +5,7 @@
   "type": "module",
   "scripts": {
     "build": "rm -r dist; tsc",
+    "test": "npm run build && node --test test/*.test.mjs",
     "prepack": "npm run build"
   },
   "files": [

@@ -2,7 +2,7 @@ import { APIContext, Props, ValidRedirectStatus } from 'astro';
 import { stringifySetCookie } from 'cookie';
 import * as oldFs from 'fs';
 import mime from 'mime';
-import { PassThrough, Readable } from 'node:stream';
+import { PassThrough, Readable, pipeline } from 'node:stream';
 import * as path from 'path';
 import statuses from 'statuses';
 import ExpressError from './http-errors/express-error.js';
@@ -269,13 +269,12 @@ export default class ExpressResponse extends PassThrough {
      * Send a file
      */
     public sendFile(filePath: string) {
-        const content = oldFs.createReadStream(filePath);
         this.type(filePath);
-        content.once('error', error => {
-            this._responseStarted.reject(error);
-            this.destroy();
+        pipeline(oldFs.createReadStream(filePath), this, error => {
+            if (error) {
+                this._responseStarted.reject(error);
+            }
         });
-        content.pipe(this);
         return this;
     }
 
