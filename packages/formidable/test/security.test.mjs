@@ -2,7 +2,6 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { Transform } from 'node:stream';
 import test from 'node:test';
 import { parseAstroForm } from '../dist/index.js';
 
@@ -187,7 +186,7 @@ test('a content type naming two parsers does not raise the JSON limit', async ()
 });
 
 test('too many files leave nothing behind', () => withUploadDir(async uploadDir => {
-    const file = name => `--b\r\nContent-Disposition: form-data; name="${name}"; filename="a.txt"\r\n\r\nx\r\n`;
+    const file = name => `--b\r\nContent-Disposition: form-data; name="${name}"; filename="a.txt"\r\nContent-Type: text/plain\r\n\r\nx\r\n`;
     const type = 'multipart/form-data; boundary=b';
 
     await parseAstroForm(rawForm(type, `${file('a').repeat(1001)}--b--\r\n`), { uploadDir });
