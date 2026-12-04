@@ -161,7 +161,7 @@ async function saveUploadPart(uploadFile: File, info: z.infer<typeof zodValidati
 
     ACTIVE_FINISHED_UPLOADS.add(uploadId);
     assembleUpload(uploadDir, uploadFilePath, total)
-        .then(async () => onFinished?.(uploadId, await BigFile.loadFileSize(uploadFilePath)))
+        .then(() => onFinished?.(uploadId, uploadSize))
         .catch(error => FORM_OPTIONS.logs?.('error', `Big file upload ${uploadId} failed: ${error.message}`))
         .finally(() => ACTIVE_FINISHED_UPLOADS.delete(uploadId));
 

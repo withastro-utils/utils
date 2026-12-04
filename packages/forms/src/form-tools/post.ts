@@ -4,7 +4,6 @@ import {validateFrom} from './csrf.js';
 
 const FORM_CONTENT_TYPE = /^(multipart\/form-data|application\/x-www-form-urlencoded)/i;
 
-
 export function isPost(astro: AstroGlobalLike){
     return astro.request.method === "POST";
 }
