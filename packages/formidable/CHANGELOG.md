@@ -1,3 +1,12 @@
+## [2.0.6-beta.1](https://github.com/withastro-utils/utils/compare/@astro-utils/formidable@2.0.5...@astro-utils/formidable@2.0.6-beta.1) (2026-12-04)
+
+
+### Bug Fixes
+
+* **formidable:** apply size limit while reading and upgrade formidable ([843fbda](https://github.com/withastro-utils/utils/commit/843fbda72fd86dd2ab4c4d8ea7e7c29e52862cf7))
+* **formidable:** do not crash on JSON bodies and always limit the size ([5091c62](https://github.com/withastro-utils/utils/commit/5091c62a33b54d55c2266826cc647e8991ca4acb))
+* **formidable:** restructure parsing, keep file order and clean up failed uploads ([c26d8c0](https://github.com/withastro-utils/utils/commit/c26d8c0b592fc7f8def0939d07e8e12c37432c67))
+
 ## [2.0.5](https://github.com/withastro-utils/utils/compare/@astro-utils/formidable@2.0.4...@astro-utils/formidable@2.0.5) (2026-09-30)
 
 
