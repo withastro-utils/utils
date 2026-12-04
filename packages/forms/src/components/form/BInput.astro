@@ -1,6 +1,6 @@
 ---
 import { getFormContext, type AstroFormsProps } from '../../form-tools/form-context.js';
-import { caseTypes, inputReturnValueAttr, validateFormInput } from '../../components-control/input-parse.js';
+import { caseTypes, inputReturnValueAttr, toPatternAttribute, validateFormInput } from '../../components-control/input-parse.js';
 import { validateFrom } from '../../form-tools/csrf.js';
 import type { Component, ComponentProps, ModifyDeep } from '../../utils.js';
 import { addOnSubmitClickEvent } from '../../form-tools/events.js';
@@ -46,7 +46,7 @@ if (!Astro.props.disabled && method === 'POST' && (await validateFrom(Astro))) {
 const castProps = caseTypes(type);
 const inputValue = inputReturnValueAttr(Astro, bind);
 
-const allProps = { ...props, ...inputValue, ...componentProps, pattern: pattern?.toString(), ...castProps };
+const allProps = { ...props, ...inputValue, ...componentProps, pattern: toPatternAttribute(pattern), ...castProps };
 addOnSubmitClickEvent(onSubmitClick, allProps);
 
 webFormsSettings.haveFileUpload ||= allProps.type === 'file';

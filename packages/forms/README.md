@@ -128,9 +128,9 @@ Generated identities distinguish controls rendered from the same source location
 - [Large-file uploads](https://withastro-utils.github.io/docs/reference/forms/upload-big-file/): chunks, progress, and failure handling.
 - [Server helpers](https://withastro-utils.github.io/docs/guides/forms/js-helpers/): redirects, response overrides, and parent refreshes.
 
-View state is encrypted and authenticated, works only for the visitor, page and form it was created for, and expires after `forms.viewStateMaxAge` (7 days). A rejected state runs no actions and shows `forms.viewStateRejectedMessage`. A genuine state can still be older than a permission change, so check permissions inside your actions.
+View state is encrypted and authenticated, works only for the visitor, page and form it was created for, and expires after `forms.viewStateMaxAge` (3 days). A rejected state runs no actions and shows `forms.viewStateRejectedMessage`. A genuine state can still be older than a permission change, so check permissions inside your actions.
 
-View state and sessions serve different purposes. Sessions are signed, not encrypted; use application storage for durable data. Keep passwords out of persisted view state.
+View state and sessions serve different purposes. Sessions are signed, not encrypted; use application storage for durable data. By default a session lasts 7 days, and a page visit renews it once half of that time has passed. Keep passwords out of persisted view state.
 
 ## Support Astro Utils
 

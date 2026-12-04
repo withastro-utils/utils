@@ -3,10 +3,11 @@ import { getFormValue } from '../form-tools/post.js';
 import AboutFormName from './form-utils/about-form-name.js';
 import type HTMLInputRadioPlugin from './form-utils/bind-form-plugins/input-radio.js';
 import { BindForm } from './form-utils/bind-form.js';
-import { DEFAULT_DATE_AS_MILLISECONDS, parseCheckbox, parseColor, parseDate, parseEmail, parseEmptyFiles, parseFiles, parseJSON, parseNumber, parseTimeFormat, parseURL } from './form-utils/parse.js';
+import { DEFAULT_DATE_AS_MILLISECONDS, WEEK_FORMAT, parseCheckbox, parseColor, parseDate, parseEmail, parseEmptyFiles, parseFiles, parseJSON, parseNumber, parseTimeFormat, parseURL } from './form-utils/parse.js';
 import { validateFunc, validateRequire, validateStringPatters } from './form-utils/validate.js';
 import { getProperty, setProperty } from 'dot-prop';
 import { ZodType } from 'zod';
+import { format } from 'date-fns/format';
 
 const OK_NOT_STRING_VALUE = ['checkbox', 'file'] as const;
 const OK_INPUT_VALUE_NULL = ['checkbox'] as const;
@@ -53,7 +54,11 @@ export async function validateFormInput(astro: AstroGlobalLike, bind: BindForm<a
         return;
     }
 
-    const parseValue: any = await getFormValue(astro.request, bindId + name);
+    let parseValue: any = await getFormValue(astro.request, bindId + name);
+    if (typeof parseValue === 'string') {
+        // Forms send "\r\n", which the browser's maxlength counts as one character
+        parseValue = parseValue.replace(/\r\n/g, '\n');
+    }
     const aboutInput = new AboutFormName(bind, name, parseValue, errorMessage);
 
     // validate filed exits
@@ -77,7 +82,7 @@ export async function validateFormInput(astro: AstroGlobalLike, bind: BindForm<a
         if (typeof validate == 'function') {
             await validateFunc(aboutInput, validate);
         } else if (validate instanceof ZodType) {
-            aboutInput.catchParse(validate);
+            await aboutInput.catchParseAsync(validate);
         }
     }
 
@@ -87,7 +92,7 @@ export async function validateFormInput(astro: AstroGlobalLike, bind: BindForm<a
 }
 
 async function validateByInputType(astro: AstroGlobalLike, aboutInput: AboutFormName, bind: BindForm<any>) {
-    const { type, min, max, value: originalValue, parseTimeFormat: timeFormat, multiple } = astro.props;
+    const { type, min, max, step, value: originalValue, parseTimeFormat: timeFormat, multiple } = astro.props;
 
     let setValue = true;
     switch (type) {
@@ -104,7 +109,8 @@ async function validateByInputType(astro: AstroGlobalLike, aboutInput: AboutForm
         case 'month':
         case 'week':
         case 'time':
-            parseDate(aboutInput, type, min, max);
+            // The same limits the browser gets in the attributes
+            parseDate(aboutInput, type, stringifyCustomValue(min, step, type) as string, stringifyCustomValue(max, step, type) as string);
 
             if(type === 'time'){
                 parseTimeFormat(aboutInput, timeFormat);
@@ -150,11 +156,11 @@ function stringifyCustomValue(date?: Date | string, dateStep?: string, type?: Ex
 
     switch (type) {
         case 'date':
-            return toLocalDate(date);
+            return toCalendarDate(date);
         case 'month':
-            return toLocalDate(date).slice(0, 7);
+            return toCalendarDate(date).slice(0, 7);
         case 'week':
-            return formatToDateWeek(date);
+            return format(date, WEEK_FORMAT);
         case 'datetime-local':
             return `${ toLocalDate(date) }T${ formatTime(date, dateStep) }`;
         case 'time':
@@ -200,20 +206,18 @@ function formatTime(time: Date | number, dateStep: string = '') {
     return formattedTime;
 }
 
+function toCalendarDate(date: Date) {
+    // A submitted date is UTC midnight, which is the day before in local time west of UTC
+    const isUtcMidnight = date.getTime() % DAY_IN_MS === 0;
+    return isUtcMidnight ? date.toISOString().slice(0, 10) : toLocalDate(date);
+}
+
 function toLocalDate(date: Date) {
     const year = date.getFullYear();
     const month = String(date.getMonth() + 1).padStart(2, '0'); // Months are zero-based
     const day = String(date.getDate()).padStart(2, '0');
 
     return `${ year }-${ month }-${ day }`;
-}
-
-function formatToDateWeek(date: Date): string {
-    const year = date.getFullYear();
-    const firstDayOfYear = new Date(year, 0, 1);
-    const daysSinceStartOfYear = (date.getTime() - firstDayOfYear.getTime()) / DAY_IN_MS;
-    const weekNumber = Math.ceil((daysSinceStartOfYear + firstDayOfYear.getDay() + 1) / 7);
-    return `${ year }-W${ weekNumber.toString().padStart(2, '0') }`;
 }
 
 function isRadioChecked(astro: AstroGlobalLike, bind: BindForm<any>) {
@@ -223,6 +227,13 @@ function isRadioChecked(astro: AstroGlobalLike, bind: BindForm<any>) {
         return checkedByDefault;
     }
     return String(pickedValue) === String(optionValue);
+}
+
+export function toPatternAttribute(pattern?: RegExp) {
+    if (!pattern || /[ims]/.test(pattern.flags)) return;
+
+    // The browser matches the whole value, RegExp matches any part of it
+    return `.*(?:${ pattern.source }).*`;
 }
 
 export function inputReturnValueAttr(astro: AstroGlobalLike, bind: BindForm<any>) {

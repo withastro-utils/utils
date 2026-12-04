@@ -14,7 +14,7 @@ const DEFAULT_FORM_OPTIONS: FormsSettings = {
     csrf: DEFAULT_SETTINGS_CSRF,
     forms: {
         viewStateFormFiled: '__view-state',
-        viewStateMaxAge: 1000 * 60 * 60 * 24 * 7,
+        viewStateMaxAge: 1000 * 60 * 60 * 24 * 3,
         viewStateRejectedMessage: 'This page is out of date, please try again.',
         bigFilesUpload: {
             bigFileServerOptions: DEFAULT_BIG_FILE_UPLOAD_OPTIONS_SERVER

@@ -40,6 +40,14 @@ export default class AboutFormName {
         }
     }
 
+    async catchParseAsync(zObject: ZodType) {
+        try {
+            this.formValue = await zObject.parseAsync(this.formValue);
+        } catch (err) {
+            this.pushError(err);
+        }
+    }
+
     setValue() {
         if (this.hadError) return;
         setProperty(this.form, this.originalName, this.formValue);

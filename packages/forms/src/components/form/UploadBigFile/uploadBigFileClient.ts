@@ -10,6 +10,12 @@ function randomUUID() {
 
 type ProgressCallback = (progress: number, total: number) => void;
 
+// Anything but JSON means the server did not handle the upload, like after the session expired
+function isUploadResponse(xhr: XMLHttpRequest) {
+    const succeeded = xhr.status >= 200 && xhr.status < 300;
+    return succeeded && xhr.getResponseHeader('content-type')?.includes('application/json');
+}
+
 export type BigFileUploadOptions = {
     retryChunks: number;
     retryDelay?: number;
@@ -49,7 +55,7 @@ async function uploadChunkWithXHR(file: Blob, info: Record<string, any>, progres
         };
 
         xhr.onload = () => {
-            if (xhr.status >= 200 && xhr.status < 300) {
+            if (isUploadResponse(xhr)) {
                 resolve(JSON.parse(xhr.responseText));
             } else {
                 reject({ ok: false, error: xhr.responseText });
@@ -81,7 +87,7 @@ async function finishUpload(uploadId: string, options: Required<BigFileUploadOpt
                 }
 
                 xhr.onload = () => {
-                    if (xhr.status >= 200 && xhr.status < 300) {
+                    if (isUploadResponse(xhr)) {
                         resolve(JSON.parse(xhr.responseText));
                     } else {
                         reject({ ok: false, error: xhr.responseText });
@@ -105,7 +111,7 @@ async function finishUpload(uploadId: string, options: Required<BigFileUploadOpt
                 throw error;
             }
             maxError--;
-            await sleep(options.retryChunks);
+            await sleep(options.retryDelay);
         }
     }
 }
@@ -183,7 +189,7 @@ async function uploadBigFile(fileId: string, file: File, progressCallback: Progr
 }
 
 export async function uploadAllFiles(els: NodeListOf<HTMLInputElement>, options: Required<BigFileUploadOptions> = { ...UPLOAD_BIG_FILE_OPTIONS, ...clientWFS.bigFileUploadOptions }) {
-    const activeUploads = new Map<string, Promise<any>>();
+    const activeUploads = new Set<Promise<void>>();
     const filesToUpload = new Map<HTMLInputElement, string>();
 
     let failed = false;
@@ -195,7 +201,9 @@ export async function uploadAllFiles(els: NodeListOf<HTMLInputElement>, options:
             continue;
         }
 
-        const progress = document.querySelector(`progress[data-for="${el.name}"]`) as HTMLProgressElement;
+        // onUploadFinished removes the name from the input, and runs once for every file
+        const { name } = el;
+        const progress = document.querySelector(`progress[data-for="${name}"]`) as HTMLProgressElement;
         const progressCallback = (loaded: number, total: number) => {
             if (!progress) return;
             progress.value = Math.round((loaded / total) * 100);
@@ -203,7 +211,7 @@ export async function uploadAllFiles(els: NodeListOf<HTMLInputElement>, options:
 
         for (const file of files) {
             while (activeUploads.size >= options.parallelUploads) {
-                await Promise.race(activeUploads.values());
+                await Promise.race(activeUploads);
             }
 
             if (progress) {
@@ -217,37 +225,40 @@ export async function uploadAllFiles(els: NodeListOf<HTMLInputElement>, options:
                 }
             }
 
+            // Added before uploading, so the server gets the files in the selected order
+            const result = document.createElement('input');
+            result.type = 'hidden';
+            el.before(result);
+
             const fileId = randomUUID();
             if (failed) {
-                onUploadFinished(el, file, fileId, true);
+                onUploadFinished(el, result, name, file, fileId, true);
                 continue;
             }
 
-            const upload = uploadBigFile(fileId, file, progressCallback, options).then(() => {
-                activeUploads.delete(file.name);
+            const upload: Promise<void> = uploadBigFile(fileId, file, progressCallback, options).then(() => {
                 filesToUpload.set(el, fileId);
-                onUploadFinished(el, file, fileId);
+                onUploadFinished(el, result, name, file, fileId);
             }).catch(() => {
                 failed = true;
-                onUploadFinished(el, file, fileId, true);
+                onUploadFinished(el, result, name, file, fileId, true);
+            }).finally(() => {
+                activeUploads.delete(upload);
             });
 
-            activeUploads.set(file.name, upload);
+            activeUploads.add(upload);
         }
     }
 
-    await Promise.all(activeUploads.values());
+    await Promise.all(activeUploads);
     return filesToUpload;
 }
 
-function onUploadFinished(el: HTMLInputElement, file: File, id: string, failed?: boolean) {
-    const inputElement = document.createElement('input');
-    inputElement.type = 'hidden';
-    inputElement.name = el.name;
-    inputElement.value = `big-file:${JSON.stringify({ id, name: file.name, failed })}`;
+function onUploadFinished(el: HTMLInputElement, result: HTMLInputElement, name: string, file: File, id: string, failed?: boolean) {
+    result.name = name;
+    result.value = `big-file:${JSON.stringify({ id, name: file.name, failed })}`;
     el.required = false;
     el.removeAttribute('name');
-    el.after(inputElement);
 }
 
 export function countTotalUploads(els: NodeListOf<HTMLInputElement>): { count: number, totalSize: number; } {

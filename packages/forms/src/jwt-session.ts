@@ -2,11 +2,12 @@ import {FORM_OPTIONS} from './settings.js';
 import type {AstroGlobalLike} from './utils.js';
 import jwt from 'jsonwebtoken';
 import {stringifySetCookie} from 'cookie';
-import {deepStrictEqual} from 'assert';
+import {isDeepStrictEqual} from 'util';
 
 export class JWTSession {
     private stringifyCookie?: string
     private lastData = {};
+    private needsRenewal = false;
     sessionData: any = {};
 
     constructor(private cookies: AstroGlobalLike['cookies']) {
@@ -18,31 +19,34 @@ export class JWTSession {
         if (!cookieContent) return;
 
         try {
-            this.sessionData = (<any>jwt.verify(cookieContent, FORM_OPTIONS.secret!, { algorithms: ['HS256'] })).session || {};
+            const { session, iat, exp } = <any>jwt.verify(cookieContent, FORM_OPTIONS.secret!, { algorithms: ['HS256'] });
+            this.sessionData = session || {};
             this.lastData = structuredClone(this.sessionData);
+
+            const halfLifeTime = (iat + exp) / 2;
+            this.needsRenewal = Date.now() / 1000 > halfLifeTime;
         } catch { }
     }
 
     private save() {
-        try {
-            deepStrictEqual(this.sessionData, this.lastData);
-        } catch {
-            const token = jwt.sign({session: this.sessionData}, FORM_OPTIONS.secret!, {
-                expiresIn: FORM_OPTIONS.session?.cookieOptions?.maxAge!
-            });
+        const unchanged = isDeepStrictEqual(this.sessionData, this.lastData);
+        if (unchanged && !this.needsRenewal) return;
 
-            this.stringifyCookie = stringifySetCookie({
-                name: FORM_OPTIONS?.session?.cookieName!,
-                ...FORM_OPTIONS.session?.cookieOptions,
-                value: token,
-            });
-        }
+        const token = jwt.sign({session: this.sessionData}, FORM_OPTIONS.secret!, {
+            expiresIn: FORM_OPTIONS.session?.cookieOptions?.maxAge!
+        });
+
+        this.stringifyCookie = stringifySetCookie({
+            name: FORM_OPTIONS?.session?.cookieName!,
+            ...FORM_OPTIONS.session?.cookieOptions,
+            value: token,
+        });
     }
 
     setCookieHeader(headers: Headers) {
         this.save();
         if(this.stringifyCookie){
-            headers.set('Set-Cookie', this.stringifyCookie);
+            headers.append('Set-Cookie', this.stringifyCookie);
         }
     }
 }

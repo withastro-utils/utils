@@ -206,14 +206,13 @@ async function totalDirectorySize(directory: string) {
     const files = await fs.readdir(directory);
     let totalSize = 0;
 
-    const promises: Promise<number>[] = [];
     for (const file of files) {
         const fullPath = path.join(directory, file);
         try {
             const stat = await fs.stat(fullPath);
 
             if (stat.isDirectory()) {
-                promises.push(totalDirectorySize(fullPath));
+                totalSize += await totalDirectorySize(fullPath);
             } else {
                 totalSize += stat.size;
             }
@@ -224,7 +223,6 @@ async function totalDirectorySize(directory: string) {
         }
     }
 
-    totalSize += (await Promise.all(promises)).reduce((a, b) => a + b, 0);
     return totalSize;
 }
 

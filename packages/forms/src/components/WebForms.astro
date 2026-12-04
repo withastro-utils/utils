@@ -149,8 +149,9 @@ const clientWFS = { loadingClassName, bigFileUploadOptions: bigFileClientOptions
         if (count === 0) return;
 
         let buttonCallback = '';
-        if (document.activeElement instanceof HTMLButtonElement && document.activeElement.name === 'button-callback') {
-            buttonCallback = document.activeElement.value;
+        const { submitter } = event;
+        if (submitter instanceof HTMLButtonElement && submitter.name === 'button-callback') {
+            buttonCallback = submitter.value;
         }
 
         event.preventDefault();

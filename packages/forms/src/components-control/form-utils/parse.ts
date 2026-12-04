@@ -1,5 +1,6 @@
 import type { AstroGlobalLike } from '../../utils.js';
 import { z } from 'zod';
+import { parse } from 'date-fns/parse';
 import { getFormMultiValue } from '../../form-tools/post.js';
 import AboutFormName from './about-form-name.js';
 import { FORM_OPTIONS } from '../../settings.js';
@@ -12,6 +13,7 @@ import os from "os";
 
 const HEX_COLOR_REGEX = /^#?([0-9a-f]{6}|[0-9a-f]{3})$/i;
 const BIG_FILE_START = 'big-file:';
+export const WEEK_FORMAT = "RRRR-'W'II";
 export const DEFAULT_DATE_AS_MILLISECONDS = new Date('1970-01-01T00:00').getTime();
 
 export function parseCheckbox(about: AboutFormName, originalValue?: string) {
@@ -53,11 +55,7 @@ function parseFormDate(date: Date | string, type?: DateTypes) {
     } else if (type === 'month') {
         date = new Date(`${ date }-01`);
     } else if (type === 'week') {
-        const year = parseInt(date.substring(0, 4), 10);
-        const week = parseInt(date.substring(6, 8), 10) - 1; // Subtract 1 to convert to 0-indexed
-        const janFirst = new Date(year, 0, 1);
-        const days = (week * 7) - janFirst.getDay() + 1;
-        date = new Date(year, 0, days);
+        date = parse(date, WEEK_FORMAT, new Date());
     } else {
         date = new Date(date);
     }

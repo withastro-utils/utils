@@ -1,6 +1,6 @@
 ---
 import { getFormContext, type AstroFormsProps } from '../../form-tools/form-context.js';
-import { stringifySelectValue, validateSelectOption } from '../../components-control/select.js';
+import { getOptionText, stringifySelectValue, validateSelectOption } from '../../components-control/select.js';
 import { validateFrom } from '../../form-tools/csrf.js';
 import type { HTMLTag } from 'astro/types';
 import type { Component, ComponentProps } from '../../utils.js';
@@ -12,22 +12,19 @@ export type Props<T extends HTMLTag | Component = 'option'> = Omit<astroHTML.JSX
 };
 
 const { bind, name, stringifySelectedOptions, method } = getFormContext(Astro);
-const { as: asComponent = 'option', props: componentProps, selected, __astroForms, ...props } = Astro.props;
+const { as: asComponent = 'option', props: componentProps, selected, value, __astroForms, ...props } = Astro.props;
 
-let htmlSlot = await Astro.slots.render('default');
-const stringifyOptionValue = stringifySelectValue(Astro.props.value ?? htmlSlot);
+const htmlSlot = await Astro.slots.render('default');
+const hasValue = value != null;
+const stringifyOptionValue = hasValue ? stringifySelectValue(value) : getOptionText(htmlSlot);
 
 if (!Astro.props.disabled && method === 'POST' && (await validateFrom(Astro))) {
     validateSelectOption(bind, name, stringifyOptionValue);
 }
 
-if (Astro.props.value != null) {
-    Astro.props.value = stringifyOptionValue.trim();
-}
-
 const Component = asComponent as any;
 ---
 
-<Component selected={!Astro.props.disabled && stringifySelectedOptions.includes(stringifyOptionValue)} {...props} {...componentProps}>
+<Component selected={!Astro.props.disabled && stringifySelectedOptions.includes(stringifyOptionValue)} value={hasValue ? stringifyOptionValue : undefined} {...props} {...componentProps}>
     <Fragment set:html={htmlSlot} />
 </Component>

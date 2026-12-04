@@ -69,15 +69,17 @@ export default class FormsReact {
             redirect(status?: ValidRedirectStatus, removeEmptyParams = true) {
                 const copySearch = new URLSearchParams(search);
                 if (removeEmptyParams) {
-                    for (const [key, value] of copySearch.entries()) {
-                        if (value === '' || value == null) {
-                            copySearch.delete(key);
+                    // A copy, deleting while iterating skips entries
+                    for (const [key, value] of [...copySearch]) {
+                        if (value === '') {
+                            copySearch.delete(key, value);
                         }
                     }
                 }
 
                 const searchString = copySearch.toString();
-                let pathWithSearch = url.pathname.split('/').pop() ?? url.pathname;
+                // Without "./" a last segment like "http:other.site" redirects to that site
+                let pathWithSearch = './' + url.pathname.split('/').pop();
                 if (searchString) {
                     pathWithSearch += '?' + searchString;
                 }

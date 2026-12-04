@@ -7,6 +7,7 @@ import { parseMultiDate, parseMultiNumber } from './form-utils/parse-multi.js';
 import { validateRequire } from './form-utils/validate.js';
 import { keepReadonlyValue } from './input-parse.js';
 import { getProperty } from 'dot-prop';
+import { decodeHTML } from 'entities';
 
 type InputTypes = 'number' | 'date' | 'text';
 
@@ -16,6 +17,11 @@ export function stringifySelectValue(value: Date | Number | string) {
         value = value.getTime();
     }
     return String(value);
+}
+
+// The same text a browser submits for an option without a value
+export function getOptionText(slotHTML = '') {
+    return decodeHTML(slotHTML).replace(/[\t\n\f\r ]+/g, ' ').replace(/^ | $/g, '');
 }
 
 export async function validateSelect(astro: AstroGlobalLike, bind: BindForm<any>, bindId: string) {

@@ -42,7 +42,7 @@ export async function validateFunc(about: AboutFormName, method: Function) {
 
         if (response.error) {
             about.pushErrorManually(response.code, response.error);
-        } else if (response.value) {
+        } else if (response.value !== undefined) {
             about.formValue = response.value;
         }
     } catch (err: any) {

@@ -261,3 +261,17 @@ test('the upload directory size limit is enforced', async () => {
     const result = await upload({ uploadSize: 100, part: 1, total: 2 }, { maxDirectorySize: 50 });
     assert.equal(result.error, 'Directory size exceeded');
 });
+
+test('a folder removed during the size check does not stop the process', () => withTempDirectory(async tempDirectory => {
+    await fs.mkdir(path.join(tempDirectory, 'chunks_finishing'));
+    const readdir = fs.readdir;
+    fs.readdir = async (folder, ...options) => {
+        if (folder.endsWith('chunks_finishing')) await fs.rm(folder, { recursive: true, force: true });
+        return readdir(folder, ...options);
+    };
+
+    const response = await sendPart({ uploadId: randomUUID(), uploadSize: 4, part: 1, total: 2 }, { tempDirectory, maxUploadTime: 1e9 });
+    fs.readdir = readdir;
+
+    assert.equal(response.ok, true);
+}));
