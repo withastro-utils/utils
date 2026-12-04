@@ -57,7 +57,7 @@ Send a JSON body such as `{"name":"Alex"}` with `Content-Type: application/json`
 | Method | Purpose |
 | --- | --- |
 | `use(middleware)` | Add middleware. Call `next()` to continue, or send a response to stop. |
-| `body(type)` | Select `auto`, `json`, `multipart`, `urlencoded`, or `text` parsing. |
+| `body(type, { limit })` | Select `auto`, `json`, `multipart`, `urlencoded`, or `text` parsing. `limit` is the largest body in bytes, larger ones get a 413; without it there is no limit. |
 | `validate(schemas)` | Add schema validation for the next registered route. |
 | `route(...handlers)` | Create an Astro endpoint handler. |
 

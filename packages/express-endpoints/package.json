@@ -49,6 +49,7 @@
   },
   "dependencies": {
     "@tinyhttp/accepts": "^2.3.1",
+    "content-disposition": "^3.1.0",
     "cookie": "^2.0.1",
     "express-serve-static-core": "0.1.1",
     "express-zod-safe": "^3.2.1",

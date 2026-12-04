@@ -1,4 +1,5 @@
 import { APIContext, Props, ValidRedirectStatus } from 'astro';
+import { create as createContentDisposition } from 'content-disposition';
 import { stringifySetCookie } from 'cookie';
 import * as oldFs from 'fs';
 import mime from 'mime';
@@ -54,11 +55,11 @@ export default class ExpressResponse extends PassThrough {
         }
 
         let maxAge: number | undefined;
-        if (options.maxAge) { // max age is in milliseconds in express
-            maxAge = options.maxAge / 1000;
+        if (options.maxAge != null) { // max age is in milliseconds in express
+            maxAge = Math.floor(options.maxAge / 1000);
         }
 
-        this.append('Set-Cookie', stringifySetCookie({ name: key, value, ...options, maxAge }));
+        this.append('Set-Cookie', stringifySetCookie({ name: key, value, ...options, path: options.path ?? '/', maxAge }));
         return this;
     }
 
@@ -67,7 +68,7 @@ export default class ExpressResponse extends PassThrough {
      * Pass the same `path` and `domain` used when the cookie was created.
      */
     public clearCookie(key: string, options: ExpressResponseCookieDeleteOptions = {}) {
-        this.append('Set-Cookie', stringifySetCookie({ name: key, value: '', expires: new Date(0), ...options }));
+        this.append('Set-Cookie', stringifySetCookie({ name: key, value: '', expires: new Date(0), ...options, path: options.path ?? '/' }));
         return this;
     }
 
@@ -269,7 +270,7 @@ export default class ExpressResponse extends PassThrough {
      * Send a file
      */
     public sendFile(filePath: string) {
-        this.type(filePath);
+        this.type(mime.getType(filePath) ?? 'application/octet-stream');
         pipeline(oldFs.createReadStream(filePath), this, error => {
             if (error) {
                 this._responseStarted.reject(error);
@@ -281,8 +282,8 @@ export default class ExpressResponse extends PassThrough {
     /**
      * Send a file as an attachment
      */
-    public attachment(filePath: string, fileName = path.parse(filePath).name) {
-        this.set('Content-Disposition', `attachment; filename="${ fileName }"`);
+    public attachment(filePath: string, fileName = path.basename(filePath)) {
+        this.set('Content-Disposition', createContentDisposition(fileName));
         this.sendFile(filePath);
         return this;
     }
@@ -307,6 +308,11 @@ export default class ExpressResponse extends PassThrough {
                 headers.append(name, String(item));
             }
         }
+        if (statuses.empty[this.statusCode]) {
+            await this._responseBody.cancel();
+            return new Response(null, { headers, status: this.statusCode });
+        }
+
         return new Response(this._responseBody, {
             headers,
             status: this.statusCode

@@ -10,7 +10,9 @@ export type ExpressRouteBodyType = 'json' | 'multipart' | 'urlencoded' | 'text' 
 export type ExpressRouteCallback = (req: ExpressRequest, res: ExpressResponse, next?: (error?: unknown) => void) => any;
 export type ExpressRouteBodyOptions = {
     type?: ExpressRouteBodyType,
-    default?: boolean
+    default?: boolean,
+    /** Largest body to parse, in bytes. No limit when not set. */
+    limit?: number
 };
 
 setGlobalOptions({
@@ -38,8 +40,8 @@ export default class ExpressRoute {
         return this;
     }
 
-    body(type: ExpressRouteBodyType) {
-        this._bodyOptions = { type };
+    body(type: ExpressRouteBodyType, options: Pick<ExpressRouteBodyOptions, 'limit'> = {}) {
+        this._bodyOptions = { type, ...options };
         return this;
     }
 

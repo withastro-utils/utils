@@ -47,7 +47,6 @@ export default class ExpressRequest {
     public hostname: string = '';
     public ip: string = '';
     public locals: APIContext['locals'] = {};
-    public error?: Error;
 
 
     constructor(public astroContext: APIContext<Props>, private _bodyOptions: ExpressRouteBodyOptions) {
@@ -105,23 +104,24 @@ export default class ExpressRequest {
             type = Object.entries(BODY_REQUEST_TYPES_MAP).find(([, value]) => value === contentType)?.[0] as ExpressRouteBodyType ?? contentType as any;
         }
 
+        if (type === 'none') {
+            return this.body;
+        }
+
+        const content = await this._readContent();
         switch (type) {
             case 'json':
-                this.body = await this.astroContext.request.json();
+                this.body = await content.json();
                 break;
             case 'multipart':
-                await this._parseBodyMultiPart();
-                break;
             case 'urlencoded':
-                this.body = await this.astroContext.request.formData();
+                await this._parseBodyForm(content);
                 break;
             case 'text':
-                this.body = await this.astroContext.request.text();
+                this.body = await content.text();
                 break;
             case 'raw':
-                this.body = await this.astroContext.request.arrayBuffer();
-                break;
-            case 'none':
+                this.body = await content.arrayBuffer();
                 break;
             default:
                 throw new ExpressBodyError(`Unknown body type ${ type }`);
@@ -130,41 +130,56 @@ export default class ExpressRequest {
         return this.body;
     }
 
+    private async _readContent() {
+        const { request } = this.astroContext;
+        const { limit } = this._bodyOptions;
+        if (limit == null) {
+            return request;
+        }
+
+        const chunks: Uint8Array[] = [];
+        let received = 0;
+        for await (const chunk of <any>request.body ?? []) {
+            received += chunk.byteLength;
+            if (received > limit) {
+                throw new ExpressBodyError('Body too large', 413);
+            }
+            chunks.push(chunk);
+        }
+
+        return new Response(Buffer.concat(chunks), { headers: request.headers });
+    }
+
     /**
      * @internal
      */
-    private async _parseBodyMultiPart() {
-        try {
-            const formData = await this.astroContext.request.formData();
+    private async _parseBodyForm(content: Request | Response) {
+        const formData = await content.formData();
 
-            for (const [key, value] of formData) {
-                if (key === '__proto__') {
-                    continue;
-                }
-
-                if (typeof value === 'string') {
-                    if (Object.hasOwn(this.body, key)) {
-                        if (!Array.isArray(this.body[key])) {
-                            this.body[key] = [this.body[key]];
-                        }
-
-                        this.body[key].push(value);
-                    } else {
-                        this.body[key] = value;
-                    }
-                    continue;
-                }
-
-                this.filesOne[key] = value;
-                if (!Object.hasOwn(this.filesMany, key)) {
-                    this.filesMany[key] = [];
-                }
-                this.filesMany[key].push(value);
+        for (const [key, value] of formData) {
+            if (key === '__proto__') {
+                continue;
             }
-        } catch (error) {
-            this.error = error instanceof Error ? error : new Error(String(error));
-        }
 
+            if (typeof value === 'string') {
+                if (Object.hasOwn(this.body, key)) {
+                    if (!Array.isArray(this.body[key])) {
+                        this.body[key] = [this.body[key]];
+                    }
+
+                    this.body[key].push(value);
+                } else {
+                    this.body[key] = value;
+                }
+                continue;
+            }
+
+            this.filesOne[key] = value;
+            if (!Object.hasOwn(this.filesMany, key)) {
+                this.filesMany[key] = [];
+            }
+            this.filesMany[key].push(value);
+        }
     }
 
     /**
@@ -184,9 +199,9 @@ export default class ExpressRequest {
      * request.is('json');
      */
     public is(type: string) {
-        type = BODY_REQUEST_TYPES_MAP[type] ?? type;
+        const expectedType = BODY_REQUEST_TYPES_MAP[type] ?? mime.getType(type) ?? type;
         const contentType = this.get('content-type')?.split(';').shift()?.trim();
-        return contentType === mime.getType(type);
+        return contentType === expectedType;
     }
 
     /**
@@ -237,7 +252,7 @@ export default class ExpressRequest {
      * request.param('userId', 'anonymous');
      */
     public param(name: string, defaultValue?: any) {
-        return this.params[name] ?? this.body[name] ?? this.query[name] ?? defaultValue;
+        return this.params[name] ?? this.body?.[name] ?? this.query[name] ?? defaultValue;
     }
 
     /**
