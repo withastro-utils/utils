@@ -69,15 +69,10 @@ Use `asyncContext` to start work inside a context. Parallel calls inherit their 
 ```ts
 import getContext, { asyncContext } from '@astro-utils/context';
 
-const [firstTitle, secondTitle] = await Promise.all(
-        asyncContext(() => {
-            return Astro.slots.default();
-        }, Astro, { name: 'task', context: { title: "First Title" } }),
-
-        asyncContext(() => {
-            return Astro.slots.default();
-        }, Astro, { name: 'task', context: { title: "Second Title" } })
-);
+const [first, second] = await Promise.all([
+    asyncContext(() => Astro.slots.render('default'), Astro, { name: 'task', context: { title: 'First Title' } }),
+    asyncContext(() => Astro.slots.render('default'), Astro, { name: 'task', context: { title: 'Second Title' } }),
+]);
 ```
 
 Context no longer uses locks: parallel providers keep independent async scopes.
