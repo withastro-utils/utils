@@ -4,10 +4,10 @@ import ExpressError from './http/http-errors/express-error.js';
 import statuses from 'statuses';
 import { APIRoute } from 'astro';
 import validate, { setGlobalOptions, type CompleteValidationSchema, type ValidationSchema } from 'express-zod-safe';
-import { RequestHandlerParams } from 'express-serve-static-core';
+import type { RequestHandler } from 'express-serve-static-core';
 
 export type ExpressRouteBodyType = 'json' | 'multipart' | 'urlencoded' | 'text' | 'auto' | 'raw' | 'none';
-export type ExpressRouteCallback = (req: ExpressRequest, res: ExpressResponse, next?: (error?: unknown) => void) => any;
+export type ExpressRouteCallback = (req: ExpressRequest, res: ExpressResponse, next: (error?: unknown) => void) => any;
 export type ExpressRouteBodyOptions = {
     type?: ExpressRouteBodyType,
     default?: boolean,
@@ -23,16 +23,21 @@ setGlobalOptions({
 export default class ExpressRoute {
     private _middleware: ExpressRouteCallback[] = [];
     private _lastValidation: ExpressRouteCallback[] = [];
+    private _usedValidation: ExpressRouteCallback[] = [];
     private _bodyOptions: ExpressRouteBodyOptions = { type: 'auto', default: true };
 
     public constructor() {
     }
 
-    use(middleware: ExpressRouteCallback | RequestHandlerParams | ExpressRoute) {
+    use(middleware: ExpressRouteCallback | ExpressRoute): this;
+    use(middleware: RequestHandler): this;
+    use(middleware: ExpressRouteCallback | RequestHandler | ExpressRoute) {
         if (middleware instanceof ExpressRoute) {
             this._middleware = this._middleware.concat(middleware._middleware);
+            this._usedValidation = this._usedValidation.concat(middleware._usedValidation, middleware._lastValidation.slice(-1));
             if (!middleware._bodyOptions.default) {
-                this._bodyOptions = middleware._bodyOptions;
+                const { limit = this._bodyOptions.limit } = middleware._bodyOptions;
+                this._bodyOptions = { ...middleware._bodyOptions, limit };
             }
             return this;
         }
@@ -63,9 +68,15 @@ export default class ExpressRoute {
         if (validation) {
             middlewares.unshift(validation);
         }
+        middlewares.unshift(...this._usedValidation.splice(0));
         return async (context) => {
             try {
                 const request = new ExpressRequest(context, bodyOptions);
+                const disconnect = () => request._response._disconnect();
+                context.request.signal.addEventListener('abort', disconnect);
+                if (context.request.signal.aborted) {
+                    disconnect();
+                }
                 await request._parse();
 
                 void this._runMiddleware(request, middlewares);
@@ -77,7 +88,7 @@ export default class ExpressRoute {
                 }
 
                 console.error(error);
-                return new Response(statuses(status) as string, { status });
+                return new Response(statuses.message[status] ?? String(status), { status });
             }
         };
     }
@@ -85,12 +96,18 @@ export default class ExpressRoute {
     private async _runMiddleware(req: ExpressRequest, extraMiddleware: ExpressRouteCallback[] = []) {
         const res = req._response;
         const { promise: closed, resolve: close } = Promise.withResolvers<boolean>();
-        const onClose = () => close(false);
+        // Handlers still run for a client that left, like in Express
+        const onClose = () => {
+            if (!res._clientLeft) {
+                close(false);
+            }
+        };
         res.once('close', onClose);
 
         try {
             for (const middleware of this._middleware.concat(extraMiddleware)) {
-                if (res.writableEnded || res.destroyed) break;
+                const isClosed = res.destroyed && !res._clientLeft;
+                if (res.writableEnded || isClosed) break;
 
                 const { promise, resolve } = Promise.withResolvers<boolean>();
 
@@ -102,10 +119,14 @@ export default class ExpressRoute {
                             return;
                         }
 
+                        const status = error instanceof ExpressError ? error.code : 500;
                         if (res.headersSent) {
                             res.destroy();
+                        } else if (status < 500) {
+                            // Without a type the browser would run HTML found in the message
+                            res.status(status).type('txt').send((error as ExpressError).message);
                         } else {
-                            res.sendStatus(500);
+                            res.sendStatus(status);
                         }
                     } finally {
                         resolve(false);

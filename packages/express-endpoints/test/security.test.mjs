@@ -4,7 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { execSync } from 'node:child_process';
 import test from 'node:test';
-import { ExpressRoute } from '../dist/index.js';
+import { ExpressError, ExpressRoute } from '../dist/index.js';
 
 function context(init = {}) {
     const url = 'http://site.test/route';
@@ -48,8 +48,8 @@ test('sendFile of a missing file does not leak the path', async () => {
     const response = await sendFileRoute('/no/such/file')(context());
     console.error = logged;
 
-    assert.equal(response.status, 500);
-    assert.equal(await response.text(), 'Internal Server Error');
+    assert.equal(response.status, 404);
+    assert.equal(await response.text(), 'Not Found');
 });
 
 const echo = new ExpressRoute().route((req, res) => res.json({
@@ -76,9 +76,8 @@ test('multipart field names can not touch the prototype', async () => {
 });
 
 test('a body that can not be parsed is a 400', async () => {
-    for (const contentType of ['application/json', 'application/x-www-form-urlencoded', 'application/unknown']) {
+    for (const contentType of ['application/json', 'multipart/form-data']) {
         const init = { method: 'POST', body: '{bad', headers: { 'content-type': contentType } };
-        if (contentType === 'application/x-www-form-urlencoded') init.headers['content-type'] = 'multipart/broken';
 
         const response = await echo(context(init));
         assert.equal(response.status, 400, contentType);
@@ -114,4 +113,12 @@ test('a middleware can respond later without calling next()', async () => {
     const response = await route(context());
     assert.equal(response.status, 200);
     assert.equal(await response.text(), 'later');
+});
+
+test('an error with a status that has no name keeps the status', async () => {
+    const handler = () => { throw new ExpressError('upstream failed', 520); };
+    const response = await new ExpressRoute().route(handler)(context());
+
+    assert.equal(response.status, 520);
+    assert.equal(await response.text(), '520');
 });

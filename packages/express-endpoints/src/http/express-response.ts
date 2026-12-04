@@ -1,6 +1,7 @@
 import { APIContext, Props, ValidRedirectStatus } from 'astro';
 import { create as createContentDisposition } from 'content-disposition';
 import { stringifySetCookie } from 'cookie';
+import encodeUrl from 'encodeurl';
 import * as oldFs from 'fs';
 import mime from 'mime';
 import { PassThrough, Readable, pipeline } from 'node:stream';
@@ -36,6 +37,10 @@ export default class ExpressResponse extends PassThrough {
     private _headers = new Map<string, string[]>();
     private _responseStarted = Promise.withResolvers<void>();
     private _headersSend = false;
+    /**
+     * @internal
+     */
+    public _clientLeft = false;
     private readonly _responseBody: ReadableStream<Uint8Array>;
 
     public statusCode: number = 200;
@@ -68,7 +73,7 @@ export default class ExpressResponse extends PassThrough {
      * Pass the same `path` and `domain` used when the cookie was created.
      */
     public clearCookie(key: string, options: ExpressResponseCookieDeleteOptions = {}) {
-        this.append('Set-Cookie', stringifySetCookie({ name: key, value: '', expires: new Date(0), ...options, path: options.path ?? '/' }));
+        this.append('Set-Cookie', stringifySetCookie({ name: key, value: '', ...options, maxAge: undefined, expires: new Date(0), path: options.path ?? '/' }));
         return this;
     }
 
@@ -168,8 +173,9 @@ export default class ExpressResponse extends PassThrough {
     public write(chunk: any, callback?: (error: Error | null | undefined) => void): boolean;
     public write(chunk: any, encoding: BufferEncoding, callback?: (error: Error | null | undefined) => void): boolean;
     public write(chunk: any, encodingOrCallback?: BufferEncoding | ((error: Error | null | undefined) => void), callback?: (error: Error | null | undefined) => void): boolean {
+        const canWriteMore = super.write(chunk, encodingOrCallback as BufferEncoding, callback);
         this._startResponse();
-        return super.write(chunk, encodingOrCallback as BufferEncoding, callback);
+        return canWriteMore;
     }
 
 
@@ -196,7 +202,9 @@ export default class ExpressResponse extends PassThrough {
      * Send a json response
      */
     public json(body: any) {
-        this.type('json');
+        if (!this.hasHeader('Content-Type')) {
+            this.type('json');
+        }
         this.end(JSON.stringify(body));
         return this;
     }
@@ -215,10 +223,10 @@ export default class ExpressResponse extends PassThrough {
      */
     public send(body: string | Buffer | Uint8Array | ArrayBuffer | any) {
         if (this.writableEnded) {
-            throw new ExpressError('Response already ended');
+            throw new ExpressError('Response already ended', 500);
         }
 
-        if (body != null && typeof body === 'object' && !LIKE_BUFFER.some(x => body instanceof x)) {
+        if (body != null && typeof body !== 'string' && !LIKE_BUFFER.some(x => body instanceof x)) {
             return this.json(body);
         }
 
@@ -235,15 +243,15 @@ export default class ExpressResponse extends PassThrough {
     public end(body: any, encoding: BufferEncoding, callback?: () => void): this;
     public end(bodyOrCallback?: any, encodingOrCallback?: BufferEncoding | (() => void), callback?: () => void): this {
         if (this.writableEnded) {
-            throw new ExpressError('Response already ended');
+            return this;
         }
 
         if(bodyOrCallback instanceof ArrayBuffer){
             bodyOrCallback = Buffer.from(bodyOrCallback);
         }
 
-        this._startResponse();
         super.end(bodyOrCallback, encodingOrCallback as BufferEncoding, callback);
+        this._startResponse();
         return this;
     }
 
@@ -252,7 +260,7 @@ export default class ExpressResponse extends PassThrough {
      */
     public sendStatus(status: number) {
         this.status(status);
-        this.send(statuses(status) || status.toString());
+        this.send(statuses.message[status] ?? status.toString());
         return this;
     }
 
@@ -260,7 +268,7 @@ export default class ExpressResponse extends PassThrough {
      * Redirect to a url
      */
     public redirect(url: string, status: ValidRedirectStatus = 302) {
-        this.set('Location', url);
+        this.set('Location', encodeUrl(url));
         this.status(status);
         this.end();
         return this;
@@ -270,10 +278,17 @@ export default class ExpressResponse extends PassThrough {
      * Send a file
      */
     public sendFile(filePath: string) {
-        this.type(mime.getType(filePath) ?? 'application/octet-stream');
+        if (this.destroyed || this.writableEnded) {
+            return this;
+        }
+
+        if (!this.hasHeader('Content-Type')) {
+            this.type(mime.getType(filePath) ?? 'application/octet-stream');
+        }
         pipeline(oldFs.createReadStream(filePath), this, error => {
             if (error) {
-                this._responseStarted.reject(error);
+                const isMissing = error.code === 'ENOENT';
+                this._responseStarted.reject(isMissing ? new ExpressError('Not Found', 404) : error);
             }
         });
         return this;
@@ -302,26 +317,37 @@ export default class ExpressResponse extends PassThrough {
      */
     public async _createResponseNativeObject() {
         await this._responseStarted.promise;
+        // Astro drops the body of a HEAD response without closing it
+        const hasNoBody = statuses.empty[this.statusCode] || this.astroContext.request.method === 'HEAD';
+        if (hasNoBody) {
+            await this._responseBody.cancel();
+        }
+
         const headers = new Headers();
         for (const [name, value] of this._headers) {
             for (const item of value) {
                 headers.append(name, String(item));
             }
         }
-        if (statuses.empty[this.statusCode]) {
-            await this._responseBody.cancel();
-            return new Response(null, { headers, status: this.statusCode });
-        }
 
-        return new Response(this._responseBody, {
+        return new Response(hasNoBody ? null : this._responseBody, {
             headers,
             status: this.statusCode
         });
     }
 
+    /**
+     * @internal
+     */
+    public _disconnect() {
+        this._clientLeft = !this._headersSend;
+        this.destroy();
+        this._responseStarted.resolve();
+    }
+
     private _assertHeadersNotSent() {
         if (this._headersSend) {
-            throw new ExpressError('Headers already sent');
+            throw new ExpressError('Headers already sent', 500);
         }
     }
 

@@ -1,6 +1,7 @@
 import ExpressResponse from './express-response.js';
 import { APIContext, Props } from 'astro';
 import { parseCookie } from 'cookie';
+import { isIP } from 'node:net';
 import mime from 'mime';
 import ExpressBodyError from './http-errors/express-body-error.js';
 import ExpressError from './http-errors/express-error.js';
@@ -16,9 +17,10 @@ const BODY_REQUEST_TYPES_MAP = {
     text: 'text/plain'
 } as const;
 
-const BODY_METHODS = ['POST', 'PUT', 'PATCH'] as const;
+const BODY_METHODS = ['POST', 'PUT', 'PATCH', 'DELETE'] as const;
 
 type StringMap = { [key: string]: string };
+
 export default class ExpressRequest {
     private _accepts!: Accepts;
 
@@ -45,12 +47,15 @@ export default class ExpressRequest {
     public path: string = '';
     public subdomains: string[] = [];
     public hostname: string = '';
-    public ip: string = '';
     public locals: APIContext['locals'] = {};
 
 
     constructor(public astroContext: APIContext<Props>, private _bodyOptions: ExpressRouteBodyOptions) {
         this._response = new ExpressResponse(astroContext);
+    }
+
+    public get ip() {
+        return this.astroContext.clientAddress;
     }
 
     /**
@@ -67,12 +72,13 @@ export default class ExpressRequest {
         this.locals = this.astroContext.locals;
         this.session = (this.astroContext.locals as any).session;
         this.params = Object.fromEntries(Object.entries(this.astroContext.params).filter((entry): entry is [string, string] => entry[1] !== undefined));
-        this.subdomains = this.astroContext.url.hostname.split('.').slice(0, -2);
-        this.hostname = this.astroContext.url.hostname;
-        this.ip = this.astroContext.clientAddress;
+        const { hostname } = this.astroContext.url;
+        this.subdomains = isIP(hostname) ? [] : hostname.split('.').slice(0, -2).reverse();
+        this.hostname = hostname;
         this._accepts = new Accepts(this);
 
-        if (this._bodyOptions.type && BODY_METHODS.includes(this.method as any)) {
+        const isEmptyDelete = this.method === 'DELETE' && !this.get('content-type');
+        if (this._bodyOptions.type && BODY_METHODS.includes(this.method as any) && !isEmptyDelete) {
             try {
                 await this._parseBody(this._bodyOptions.type);
             } catch (error) {
@@ -97,11 +103,12 @@ export default class ExpressRequest {
         }
 
         if (type === 'auto') {
-            const contentType = this.get('content-type')?.split(';').shift()?.trim();
-            if (!contentType) {
+            const contentType = this._contentType();
+            const knownType = Object.entries(BODY_REQUEST_TYPES_MAP).find(([, value]) => value === contentType)?.[0];
+            if (!knownType) {
                 return this.body;
             }
-            type = Object.entries(BODY_REQUEST_TYPES_MAP).find(([, value]) => value === contentType)?.[0] as ExpressRouteBodyType ?? contentType as any;
+            type = knownType as ExpressRouteBodyType;
         }
 
         if (type === 'none') {
@@ -110,9 +117,13 @@ export default class ExpressRequest {
 
         const content = await this._readContent();
         switch (type) {
-            case 'json':
-                this.body = await content.json();
+            case 'json': {
+                const text = await content.text();
+                if (text) {
+                    this.body = JSON.parse(text);
+                }
                 break;
+            }
             case 'multipart':
             case 'urlencoded':
                 await this._parseBodyForm(content);
@@ -200,8 +211,11 @@ export default class ExpressRequest {
      */
     public is(type: string) {
         const expectedType = BODY_REQUEST_TYPES_MAP[type] ?? mime.getType(type) ?? type;
-        const contentType = this.get('content-type')?.split(';').shift()?.trim();
-        return contentType === expectedType;
+        return this._contentType() === expectedType;
+    }
+
+    private _contentType() {
+        return this.get('content-type')?.split(';')[0].trim().toLowerCase();
     }
 
     /**

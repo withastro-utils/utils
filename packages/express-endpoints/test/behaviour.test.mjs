@@ -4,7 +4,7 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { z } from 'zod';
-import { ExpressRoute } from '../dist/index.js';
+import { ExpressError, ExpressRoute } from '../dist/index.js';
 
 function context(init = {}) {
     const url = 'http://site.test/route';
@@ -103,4 +103,140 @@ test('cookies are for the whole site unless a path is given, like express', asyn
     assert.match(a, /Path=\/(;|$)/);
     assert.match(c, /Max-Age=0.*Path=\/api|Path=\/api.*Max-Age=0/);
     assert.match(e, /Path=\/(;|$)/);
+});
+
+test('a used route brings its pending validation, for the next route only', async () => {
+    const base = new ExpressRoute().validate({ query: z.object({ key: z.literal('secret') }) });
+    const router = new ExpressRoute().use(base);
+    const ran = (req, res) => res.send('ran');
+
+    assert.equal((await router.route(ran)(context())).status, 400);
+    assert.equal((await router.route(ran)(context())).status, 200);
+});
+
+test('using a route without a limit keeps the own body limit', async () => {
+    const router = new ExpressRoute().body('text', { limit: 3 }).use(new ExpressRoute().body('text'));
+
+    assert.equal((await router.route((req, res) => res.send('ran'))(context(post('text/plain', '0123456789')))).status, 413);
+});
+
+test('a HEAD request closes the response stream', async () => {
+    let response;
+    const router = new ExpressRoute().route((req, res) => { response = res; res.write('data'); });
+    const result = await router(context({ method: 'HEAD' }));
+
+    assert.equal(result.body, null);
+    assert.equal(response.destroyed, true);
+});
+
+test('a client that leaves before the first byte closes the response', async () => {
+    const abort = new AbortController();
+    let closed = false;
+    const router = new ExpressRoute().route((req, res) => { res.on('close', () => { closed = true; }); });
+    const finished = router(context({ signal: abort.signal }));
+    setTimeout(() => abort.abort(), 20);
+    await finished;
+
+    assert.equal(closed, true);
+});
+
+test('auto parsing leaves other content types and empty JSON alone', async () => {
+    const echo = (req, res) => res.json(req.body);
+    for (const [type, body] of [['image/png', 'x'], ['raw', 'x'], ['application/json', ''], ['Application/JSON', '{}']]) {
+        const response = await call(echo, post(type, body));
+
+        assert.equal(response.status, 200, type);
+        assert.deepEqual(await response.json(), {}, type);
+    }
+});
+
+test('numbers and booleans are sent as JSON', async () => {
+    for (const value of [5, true]) {
+        const response = await call((req, res) => res.send(value));
+
+        assert.equal(await response.json(), value);
+    }
+});
+
+test('an ExpressError in a handler keeps its status', async () => {
+    const logged = console.error;
+    console.error = () => {};
+    const response = await call(() => { throw new ExpressError('nope', 403); });
+    console.error = logged;
+
+    assert.equal(response.status, 403);
+    assert.equal(await response.text(), 'nope');
+});
+
+test('non latin redirects and set content types are kept', async () => {
+    const redirect = await call((req, res) => res.redirect('/search?q=שלום&a=%20'));
+    assert.equal(redirect.headers.get('location'), '/search?q=%D7%A9%D7%9C%D7%95%D7%9D&a=%20');
+
+    const json = await call((req, res) => res.set('Content-Type', 'application/problem+json').json({}));
+    assert.equal(json.headers.get('content-type'), 'application/problem+json');
+});
+
+test('clearing a cookie ignores the maxAge it was set with', async () => {
+    const response = await call((req, res) => res.clearCookie('a', { maxAge: 100000 }).end());
+
+    assert.doesNotMatch(response.headers.get('set-cookie'), /Max-Age/);
+});
+
+test('the client address is read only when used', async () => {
+    const prerendered = context();
+    Object.defineProperty(prerendered, 'clientAddress', { get: () => { throw new Error('prerendered'); } });
+    const response = await new ExpressRoute().route((req, res) => res.send('ok'))(prerendered);
+
+    assert.equal(response.status, 200);
+});
+
+test('both the used and the own validation apply to the next route', async () => {
+    const auth = new ExpressRoute().validate({ query: z.object({ key: z.literal('secret') }) });
+    const router = new ExpressRoute().validate({ body: z.object({ name: z.string() }) }).use(auth);
+    const route = router.route((req, res) => res.send('ran'));
+    const send = (query, body) => {
+        const request = context(post('application/json', body));
+        request.url = new URL(`http://site.test/route${query}`);
+        return route(request);
+    };
+
+    assert.equal((await send('', '{"name":"a"}')).status, 400);
+    assert.equal((await send('?key=secret', '{"name":5}')).status, 400);
+    assert.equal((await send('?key=secret', '{"name":"a"}')).status, 200);
+});
+
+test('a client that leaves early does not stop the handlers', async () => {
+    const abort = new AbortController();
+    let handled = false;
+    let sent = false;
+    const slow = async (req, res, next) => { await new Promise(resolve => setTimeout(resolve, 40)); next(); };
+    const router = new ExpressRoute().use(slow).route((req, res) => {
+        res.sendFile(new URL(import.meta.url).pathname);
+        res.json({});
+        handled = true;
+    });
+    const finished = router(context({ signal: abort.signal }));
+    setTimeout(() => abort.abort(), 10);
+    await finished;
+    await new Promise(resolve => setTimeout(resolve, 80));
+
+    assert.equal(handled, true);
+});
+
+test('an error message is sent as plain text', async () => {
+    const logged = console.error;
+    console.error = () => {};
+    const response = await call((req, res) => {
+        res.type('html');
+        throw new ExpressError('<script>1</script>', 404);
+    });
+    console.error = logged;
+
+    assert.match(response.headers.get('content-type'), /^text\/plain/);
+});
+
+test('a DELETE without a body reaches a form route', async () => {
+    const route = new ExpressRoute().body('multipart').route((req, res) => res.send('ran'));
+
+    assert.equal((await route(context({ method: 'DELETE' }))).status, 200);
 });

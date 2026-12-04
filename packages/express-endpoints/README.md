@@ -61,6 +61,10 @@ Send a JSON body such as `{"name":"Alex"}` with `Content-Type: application/json`
 | `validate(schemas)` | Add schema validation for the next registered route. |
 | `route(...handlers)` | Create an Astro endpoint handler. |
 
+`res.sendFile()` reads the path as given: never build it from user input without checking it. It takes no `root` option and does not answer `Range` requests.
+
+To stream your own source, use `pipeline(source, res, () => {})` and not `.pipe()`, which leaves the source open when the client leaves. Check `res.destroyed` before opening it.
+
 Read parsed cookies through `req.cookies`; use `res.cookie()` to set response cookies. Forms-backed sessions are available when your application also installs and configures Forms middleware.
 
 [Getting started](https://withastro-utils.github.io/docs/guides/express-endpoints/) · [Request API](https://withastro-utils.github.io/docs/reference/express/request/) · [Response API](https://withastro-utils.github.io/docs/reference/express/response/) · [Router and errors](https://withastro-utils.github.io/docs/reference/express/router-and-errors/)
