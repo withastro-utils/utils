@@ -17,7 +17,7 @@
             {
                 "name": "beta",
                 "prerelease": true,
-                "range": "4.x"
+                "range": "5.x"
             }
         ],
         "perPackageConfig": {
