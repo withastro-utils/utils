@@ -22,7 +22,7 @@ async function readBody(request: Request, sizeLimit: number) {
     let received = 0;
     for await (const chunk of <any>request.body ?? []) {
         received += chunk.byteLength;
-        if (sizeLimit && received > sizeLimit) {
+        if (received > sizeLimit) {
             return;
         }
         chunks.push(chunk);
@@ -43,30 +43,17 @@ export default async function parseAstroForm(request: Request, options?: formida
 
     const formidableRequest = new FormidableRequest(request);
     let listening: unknown;
-    const dataFinish = new Promise((res: any) => {
-        listening = form.parse(<any>formidableRequest, (err, fields, files) => {
-            if (err) return res();
-
-            for (const [key, values] of Object.entries(fields)) {
-                for (const value of values) {
-                    formData.append(key, value);
-                }
-            }
-
-            for (const [key, values] of Object.entries(files)) {
-                for (const value of <any>values) {
-                    formData.append(key, value);
-                }
-            }
-
-            res();
-        });
+    const parsed = new Promise<any[]>(resolve => {
+        listening = form.parse(<any>formidableRequest, (err, fields, files) => resolve(err ? [] : [fields, files]));
     });
 
 
     await listening;
 
-    const sizeLimit = (options?.maxFieldsSize ?? 0) + (options?.maxTotalFileSize ?? 0);
+    const { maxFieldsSize, maxTotalFileSize } = (<any>form).options;
+    const mimeType = request.headers.get('content-type')?.split(';')[0] ?? '';
+    const hasFiles = /multipart|octet-stream/i.test(mimeType);
+    const sizeLimit = hasFiles ? maxFieldsSize + maxTotalFileSize : maxFieldsSize;
     const bodyData = await readBody(request, sizeLimit);
     if (bodyData) {
         formidableRequest.emit('data', bodyData);
@@ -75,7 +62,13 @@ export default async function parseAstroForm(request: Request, options?: formida
         formidableRequest.emit('aborted');
     }
 
-    await dataFinish;
+    // Not inside the callback: an exception there has no caller and stops the process
+    const [fields = {}, files = {}] = await parsed;
+    for (const [key, values] of [...Object.entries(fields), ...Object.entries(files)]) {
+        for (const value of <any[]>[values].flat()) {
+            formData.append(key, value);
+        }
+    }
 
     return formData;
 }

@@ -59,3 +59,34 @@ test('reading stops at the size limit and leaves no files', () => withUploadDir(
     assert.ok(state.sent < 200_000, `read ${state.sent} bytes`);
     assert.deepEqual(await fs.readdir(uploadDir), []);
 }));
+
+test('there is a size limit without any options', async () => {
+    const parse = async (type, body) => {
+        const headers = { 'content-type': type, 'content-length': String(body.length) };
+        return parseAstroForm(new Request('http://site.test', { method: 'POST', headers, body }));
+    };
+
+    const small = await parse('application/x-www-form-urlencoded', 'a=1');
+    assert.equal(small.getText('a'), '1');
+
+    const big = await parse('application/x-www-form-urlencoded', 'a=' + 'x'.repeat(25 * 1024 * 1024));
+    assert.deepEqual([...big.keys()], []);
+});
+
+const parseBody = (type, body) => {
+    const headers = { 'content-type': type, 'content-length': String(Buffer.byteLength(body)) };
+    return parseAstroForm(new Request('http://site.test', { method: 'POST', headers, body }));
+};
+
+test('JSON values of any type are read', async () => {
+    const form = await parseBody('application/json', '{"name":"Dan","age":5,"empty":null,"tags":["a","b"]}');
+
+    assert.equal(form.getText('name'), 'Dan');
+    assert.equal(form.getText('age'), '5');
+    assert.equal(form.getText('empty'), 'null');
+    assert.deepEqual(form.getAllText('tags'), ['a', 'b']);
+});
+
+test('a value that can not be read fails the call and not the process', async () => {
+    await assert.rejects(parseBody('application/json', '{"a":{"toString":1}}'), TypeError);
+});
