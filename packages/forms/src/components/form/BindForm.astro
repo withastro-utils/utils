@@ -4,6 +4,7 @@ import ViewStateManager from '../../components-control/form-utils/view-state.js'
 import type { BindContext } from '../../components-control/types.js';
 import Bind, { type BindTypes } from '../../components-control/form-utils/bind-form.js';
 import { claimGeneratedId } from '../../form-tools/generated-id.js';
+import type { SSRResult } from 'astro';
 
 export interface Props extends AstroFormsProps {
     bind?: ReturnType<typeof Bind>;
@@ -47,6 +48,19 @@ context.renderedBy.add(renderId);
 const releaseGeneratedId = claimGeneratedId(Astro, bindId, key == null && Boolean(metadata?.generated), 'BindForm');
 const scripts = createFormScriptRenderer();
 const renderSlot = () => scripts.render(() => asyncFormContext(() => Astro.slots.render('default'), Astro, context)) as Promise<string>;
+// Astro prints the head and the island scripts only once, the renders we throw away must not use them up
+declare const $$result: SSRResult;
+const { hasRenderedHead } = $$result._metadata;
+const headStyles = [...$$result.styles];
+const forgetPrinted = () => {
+    const metadata = $$result._metadata;
+    metadata.hasRenderedHead = hasRenderedHead;
+    headStyles.forEach(style => $$result.styles.add(style));
+    metadata.hasHydrationScript = false;
+    metadata.hasRenderedServerIslandRuntime = false;
+    metadata.hasDirectives.clear();
+    metadata.rendererSpecificHydrationScripts?.clear();
+};
 let htmlSlot: string;
 try {
 if(reloadForm){
@@ -128,12 +142,14 @@ if (!reloadForm) {
 
 resetContext();
 context.renderForm = true;
+forgetPrinted();
 htmlSlot = await renderSlot();
 if (!reloadForm && context.settings.reloadState) {
     parentSettings.reloadState = true;
 
     if (!parentBindId) {
         context.reloadForm = true;
+        forgetPrinted();
         htmlSlot = await renderSlot();
     }
 }

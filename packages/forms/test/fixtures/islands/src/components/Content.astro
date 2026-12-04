@@ -1,0 +1,11 @@
+---
+import Island from './Island.js';
+import Later from './Later.astro';
+---
+
+<span>styled</span>
+<Island client:load />
+<Island client:idle />
+<Later server:defer />
+<script>console.log('component script');</script>
+<style>span { color: red; }</style>

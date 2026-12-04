@@ -1,0 +1,16 @@
+---
+import { BButton, BindForm, WebForms } from '@astro-utils/forms/forms.js';
+import Content from '../components/Content.astro';
+
+function reload() {
+    this.innerText = 'reloaded';
+    Astro.locals.forms.reloadState();
+}
+---
+
+<WebForms>
+    <BindForm>
+        <Content />
+        <BButton onClick={reload}>reload</BButton>
+    </BindForm>
+</WebForms>
