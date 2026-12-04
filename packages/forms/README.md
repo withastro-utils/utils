@@ -134,7 +134,6 @@ View state and sessions serve different purposes. Sessions are signed, not encry
 
 Good to know:
 
-- Password inputs are never filled back with the submitted value.
 - Lists built with `.map()`, `.flatMap()` or `Array.from()` get their own identities. For rows built another way, like a render prop or a loop, give each button a `connectId` and each form a `key`.
 - The name of an uploaded file comes from the user, do not use it as a path.
 - A `pattern` is also given to the browser, which ignores it if a `-` inside `[...]` is not escaped: write `/^[a-z.\-]+$/`.

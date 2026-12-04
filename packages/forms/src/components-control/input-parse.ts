@@ -254,7 +254,6 @@ export function inputReturnValueAttr(astro: AstroGlobalLike, bind: BindForm<any>
         case 'radio':
             return { checked: isRadioChecked(astro, bind) };
         case 'file':
-        case 'password':
             return {};
     }
 

@@ -4,6 +4,16 @@ import type { AstroGlobalLike } from '../utils.js';
 
 const actionSettings = new AsyncLocalStorage<{ forms: FormsReact; settings: { reloadState: boolean } }>();
 
+class FormSearchParams extends URLSearchParams {
+    set(name: string, value?: string | null) {
+        if (value == null) {
+            this.delete(name);
+        } else {
+            super.set(name, value);
+        }
+    }
+}
+
 export default class FormsReact {
     public scriptToRun = '';
     public overrideResponse: Response | null = null;
@@ -66,7 +76,7 @@ export default class FormsReact {
      */
     public updateSearchParams() {
         const url = new URL(this._astro.request.url, 'http://example.com');
-        const search = url.searchParams;
+        const search = new FormSearchParams(url.search);
         const self = this;
 
         return {
@@ -108,12 +118,7 @@ export default class FormsReact {
     public updateOneSearchParam(key: string, value?: string, status?: ValidRedirectStatus) {
         const { search, redirect } = this.updateSearchParams();
 
-        if (value == null) {
-            search.delete(key);
-        } else {
-            search.set(key, value);
-        }
-
+        search.set(key, value);
         redirect(status);
     }
 

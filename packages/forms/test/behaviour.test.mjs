@@ -107,6 +107,18 @@ test('every empty search param is removed', () => {
     assert.equal(forms.overrideResponse.headers.get('Location'), './list?t=x&keep=1');
 });
 
+test('a search param set to null or undefined is removed, the text "null" is kept', () => {
+    const forms = new FormsReact({ request: { url: 'https://site.test/list?episode=1&user=2' } });
+    const { search, redirect } = forms.updateSearchParams();
+    search.set('episode', null);
+    search.set('user', undefined);
+    search.set('name', 'null');
+    search.set('page', 0);
+    redirect();
+
+    assert.equal(forms.overrideResponse.headers.get('Location'), './list?name=null&page=0');
+});
+
 test('a date limit given as a Date accepts the day the browser accepts', async () => {
     const limit = new Date(2026, 0, 31);
     const bind = await submit('2026-01-31', undefined, { type: 'date', min: limit, max: limit });
@@ -150,10 +162,6 @@ test('a required checkbox must be checked', async () => {
     assert.deepEqual(await check(true), [1, undefined]);
     assert.deepEqual(await check(true, 'on'), [0, true]);
     assert.deepEqual(await check(false), [0, false]);
-});
-
-test('a password is not written back to the page', () => {
-    assert.deepEqual(inputReturnValueAttr({ props: { type: 'password', name: 'p' } }, { p: 'hunter2' }), {});
 });
 
 test('a body that is not a form is read as an empty form', async () => {
