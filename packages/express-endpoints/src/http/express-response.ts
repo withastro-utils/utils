@@ -6,7 +6,7 @@ import * as oldFs from 'fs';
 import mime from 'mime';
 import { PassThrough, Readable, pipeline } from 'node:stream';
 import * as path from 'path';
-import statuses from 'statuses';
+import { STATUS_CODES } from 'node:http';
 import ExpressError from './http-errors/express-error.js';
 
 type ExpressResponseCookieDeleteOptions = {
@@ -32,6 +32,7 @@ type HeaderValue = string | string[] | number;
 type HeaderInput = Record<string, HeaderValue>;
 
 const LIKE_BUFFER = [ArrayBuffer, Buffer, Uint8Array];
+const EMPTY_STATUSES = new Set([204, 205, 304]);
 const createContentDisposition = contentDisposition.create ?? (contentDisposition as any).default;
 
 export default class ExpressResponse extends PassThrough {
@@ -261,7 +262,7 @@ export default class ExpressResponse extends PassThrough {
      */
     public sendStatus(status: number) {
         this.status(status);
-        this.send(statuses.message[status] ?? status.toString());
+        this.send(STATUS_CODES[status] ?? status.toString());
         return this;
     }
 
@@ -277,6 +278,8 @@ export default class ExpressResponse extends PassThrough {
 
     /**
      * Send a file
+     *
+     * @remarks The path is not restricted (unlike Express there is no `root`), never pass it a path from the visitor unchecked.
      */
     public sendFile(filePath: string) {
         if (this.destroyed || this.writableEnded) {
@@ -297,6 +300,8 @@ export default class ExpressResponse extends PassThrough {
 
     /**
      * Send a file as an attachment
+     *
+     * @remarks Same as `sendFile()`, the path is not restricted.
      */
     public attachment(filePath: string, fileName = path.basename(filePath)) {
         this.set('Content-Disposition', createContentDisposition(fileName));
@@ -319,7 +324,7 @@ export default class ExpressResponse extends PassThrough {
     public async _createResponseNativeObject() {
         await this._responseStarted.promise;
         // Astro drops the body of a HEAD response without closing it
-        const hasNoBody = statuses.empty[this.statusCode] || this.astroContext.request.method === 'HEAD';
+        const hasNoBody = EMPTY_STATUSES.has(this.statusCode) || this.astroContext.request.method === 'HEAD';
         if (hasNoBody) {
             this.destroy();
         }

@@ -1,37 +1,53 @@
-import ExpressRequest from './http/express-request.js';
+import ExpressRequest, { type StringMap } from './http/express-request.js';
 import ExpressResponse from './http/express-response.js';
 import ExpressError from './http/http-errors/express-error.js';
-import statuses from 'statuses';
+import { STATUS_CODES } from 'node:http';
 import { APIRoute } from 'astro';
-import validate, { setGlobalOptions, type CompleteValidationSchema, type ValidationSchema } from 'express-zod-safe';
-import type { RequestHandler } from 'express-serve-static-core';
+import { createValidation, type SchemaOutput, type ValidationSchema, type ValidationSchemas } from './validate.js';
+import { parseBodyLimit, type BodyLimit } from './http/body-limit.js';
 
 export type ExpressRouteBodyType = 'json' | 'multipart' | 'urlencoded' | 'text' | 'auto' | 'raw' | 'none';
-export type ExpressRouteCallback = (req: ExpressRequest, res: ExpressResponse, next: (error?: unknown) => void) => any;
+export type ExpressRouteCallback<TRequest = ExpressRequest> = (req: TRequest, res: ExpressResponse, next: (error?: unknown) => void) => any;
+
+declare const unvalidated: unique symbol;
+export type Unvalidated = { readonly [unvalidated]: true };
+type Validated<TPart, TDefault> = [TPart] extends [Unvalidated] ? TDefault : TPart;
+// The own validation runs after the used one, so it wins
+type KeepOwn<TOwn, TUsed> = [TOwn] extends [Unvalidated] ? TUsed : TOwn;
+// Not `undefined`: without strictNullChecks it is assignable to every schema
+type SetByValidate<TSchema, TBefore> = [TSchema] extends [Unvalidated] ? TBefore : SchemaOutput<TSchema>;
+
+export type ValidatedRequest<TParams, TQuery, TBody> =
+    ExpressRequest<Validated<TParams, StringMap>, Validated<TQuery, StringMap>, Validated<TBody, any>>;
 export type ExpressRouteBodyOptions = {
     type?: ExpressRouteBodyType,
     default?: boolean,
-    /** Largest body to parse, in bytes. No limit when not set. */
-    limit?: number
+    /**
+     * Largest body to read, in bytes or as text like `"500kb"` or `"1mb"`, larger ones get a 413.
+     * Default: 1mb for json, urlencoded and text, 15mb for multipart and raw. `Infinity` for no limit.
+     */
+    limit?: BodyLimit
 };
 
-setGlobalOptions({
-    defaultSchemaObject: 'lax',
-    missingSchemaBehavior: 'any'
-});
+/** `ExpressRouteBodyOptions` after `body()` parsed the limit */
+export type ParsedBodyOptions = Omit<ExpressRouteBodyOptions, 'limit'> & { limit?: number };
 
-export default class ExpressRoute {
+export default class ExpressRoute<TParams = Unvalidated, TQuery = Unvalidated, TBody = Unvalidated> {
     private _middleware: ExpressRouteCallback[] = [];
     private _lastValidation: ExpressRouteCallback[] = [];
     private _usedValidation: ExpressRouteCallback[] = [];
-    private _bodyOptions: ExpressRouteBodyOptions = { type: 'auto', default: true };
+    private _bodyOptions: ParsedBodyOptions = { type: 'auto', default: true };
 
     public constructor() {
     }
 
-    use(middleware: ExpressRouteCallback | ExpressRoute): this;
-    use(middleware: RequestHandler): this;
-    use(middleware: ExpressRouteCallback | RequestHandler | ExpressRoute) {
+    /** Use the middleware and the pending `validate()` of another route, for the next route only. */
+    use<TUsedParams, TUsedQuery, TUsedBody>(route: ExpressRoute<TUsedParams, TUsedQuery, TUsedBody>):
+        ExpressRoute<KeepOwn<TParams, TUsedParams>, KeepOwn<TQuery, TUsedQuery>, KeepOwn<TBody, TUsedBody>>;
+    use(middleware: ExpressRouteCallback): this;
+    /** Middleware written for Express (like `cors()`) */
+    use(middleware: (req: any, res: any, next: any) => any): this;
+    use(middleware: ExpressRouteCallback | ExpressRoute<any, any, any>): any {
         if (middleware instanceof ExpressRoute) {
             this._middleware = this._middleware.concat(middleware._middleware);
             this._usedValidation = this._usedValidation.concat(middleware._usedValidation, middleware._lastValidation.slice(-1));
@@ -46,23 +62,27 @@ export default class ExpressRoute {
     }
 
     body(type: ExpressRouteBodyType, options: Pick<ExpressRouteBodyOptions, 'limit'> = {}) {
-        this._bodyOptions = { type, ...options };
+        const limit = options.limit == null ? undefined : parseBodyLimit(options.limit);
+        this._bodyOptions = { type, limit };
         return this;
     }
 
     /**
-     * Add validation middleware
-     *
-     * Check out [express-zod-safe](https://www.npmjs.com/package/express-zod-safe), globals sets to: 
-     *  - defaultSchemaObject: lax
-     *  - missingSchemaBehavior: any
+     * Validate `params`, `query` and `body` of the next `route()` with zod. The handlers get the parsed values, typed.
+     * Invalid requests get 400 and `[{ type, errors }]`, change it with `handler`.
      */
-    validate<TParams extends ValidationSchema, TQuery extends ValidationSchema, TBody extends ValidationSchema>(schemas: CompleteValidationSchema<TParams, TQuery, TBody>) {
-        this._lastValidation.push(validate(schemas) as any);
-        return this;
+    validate<
+        TParamsSchema extends ValidationSchema | Unvalidated = Unvalidated,
+        TQuerySchema extends ValidationSchema | Unvalidated = Unvalidated,
+        TBodySchema extends ValidationSchema | Unvalidated = Unvalidated
+    >(schemas: ValidationSchemas<TParamsSchema, TQuerySchema, TBodySchema>):
+        ExpressRoute<SetByValidate<TParamsSchema, TParams>, SetByValidate<TQuerySchema, TQuery>, SetByValidate<TBodySchema, TBody>> {
+        this._lastValidation.push(createValidation(schemas));
+        return this as any;
     }
 
-    route(...middlewares: ExpressRouteCallback[]): APIRoute {
+    route(...handlers: ExpressRouteCallback<ValidatedRequest<TParams, TQuery, TBody>>[]): APIRoute {
+        const middlewares: ExpressRouteCallback<any>[] = handlers;
         const bodyOptions = this._bodyOptions;
         const validation = this._lastValidation.pop();
         if (validation) {
@@ -88,12 +108,12 @@ export default class ExpressRoute {
                 }
 
                 console.error(error);
-                return new Response(statuses.message[status] ?? String(status), { status });
+                return new Response(STATUS_CODES[status] ?? String(status), { status });
             }
         };
     }
 
-    private async _runMiddleware(req: ExpressRequest, extraMiddleware: ExpressRouteCallback[] = []) {
+    private async _runMiddleware(req: ExpressRequest, extraMiddleware: ExpressRouteCallback<any>[] = []) {
         const res = req._response;
         const { promise: closed, resolve: close } = Promise.withResolvers<boolean>();
         // Handlers still run for a client that left, like in Express

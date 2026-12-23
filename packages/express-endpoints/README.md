@@ -37,28 +37,34 @@ router.use((_req, res, next) => {
     next();
 });
 
-router.validate({
-    body: z.object({
-        name: z.string().trim().min(1, 'A name is required.'),
-    }),
-});
-
-export const POST = router.route((req, res) => {
-    res.json({ message: `Hello, ${req.body.name.trim()}!` });
-});
+export const POST = router
+    .validate({
+        body: z.object({
+            name: z.string().trim().min(1, 'A name is required.'),
+        }),
+    })
+    .route((req, res) => {
+        res.json({ message: `Hello, ${req.body.name}!` });
+    });
 ```
 
 Send a JSON body such as `{"name":"Alex"}` with `Content-Type: application/json` to `/api/greet`. The route returns `{"message":"Hello, Alex!"}`; missing, non-string, or blank names receive a 400 response with validation errors before the handler runs.
 
-`validate()` checks the body without transforming it, so the handler trims the name when using it. This example uses Zod 4, as required by the validation middleware.
+`validate()` gives the handler the parsed values, so `trim()`, `default()`, `coerce` and other transforms are applied. Chain `.route()` after it and `req.params`, `req.query` and `req.body` are typed by your schemas, with no casts. A part without a schema keeps its plain type (`req.query` is a string map, `req.body` is `any`).
+
+A schema is a zod schema, or an object of schemas (`{ name: z.string() }`) that becomes `z.object()`. Invalid requests get `400` and `[{ type: 'body', errors: [...zod issues] }]`; pass `handler(errors, req, res)` to answer differently.
+
+`validate()` applies to the next `route()` call, so one router can give every route its own validation (`router.validate(a).route(GET)`, `router.validate(b).route(POST)`). A route you `use()` brings its middleware and its pending validation, and its types too, unless the router has its own `validate()`. Middleware added with `use()` runs before the validation, so it sees the plain request.
+
+This needs Zod 4 (`zod@^4.6.7`).
 
 ## A small routing toolbox
 
 | Method | Purpose |
 | --- | --- |
 | `use(middleware)` | Add middleware. Call `next()` to continue, or send a response to stop. |
-| `body(type, { limit })` | Select `auto`, `json`, `multipart`, `urlencoded`, or `text` parsing. `limit` is the largest body in bytes, larger ones get a 413; without it there is no limit. |
-| `validate(schemas)` | Add schema validation for the next registered route. |
+| `body(type, { limit })` | Select `auto`, `json`, `multipart`, `urlencoded`, or `text` parsing. `limit` is the largest body, in bytes or as text like `"500kb"` or `"1mb"`, larger ones get a 413. Without it: 1mb for json, urlencoded and text, 15mb for multipart and raw. `Infinity` removes the limit. The whole body is read into memory, so keep it as low as the route allows. |
+| `validate({ params, query, body, handler })` | Validate the next route with zod, the handler gets the parsed values and their types. |
 | `route(...handlers)` | Create an Astro endpoint handler. |
 
 `res.sendFile()` reads the path as given: never build it from user input without checking it. It takes no `root` option and does not answer `Range` requests.

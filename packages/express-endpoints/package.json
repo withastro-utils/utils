@@ -5,7 +5,7 @@
   "type": "module",
   "scripts": {
     "build": "rm -r dist; tsc",
-    "test": "npm run build && node --test test/*.test.mjs",
+    "test": "npm run build && tsc -p type-tests && node --test test/*.test.mjs",
     "prepack": "npm run build"
   },
   "files": [
@@ -44,22 +44,20 @@
   "devDependencies": {
     "@types/encodeurl": "^1.0.3",
     "@types/node": "^22.20.1",
-    "@types/statuses": "^2.0.6",
     "astro": "^7.0.0",
-    "typescript": "^5.9.3"
+    "typescript": "^5.9.3",
+    "zod": "^4.6.7"
   },
   "dependencies": {
     "@tinyhttp/accepts": "^2.3.1",
-    "@types/express-serve-static-core": "^5.0.0",
     "content-disposition": "^3.1.0",
     "cookie": "^2.0.1",
     "encodeurl": "^2.0.0",
-    "express-zod-safe": "^3.2.1",
-    "mime": "^4.1.0",
-    "statuses": "^2.0.2"
+    "mime": "^4.1.0"
   },
   "peerDependencies": {
-    "astro": "^4.0.0 || ^5.0.0 || ^6.0.0 || ^7.0.0"
+    "astro": "^4.0.0 || ^5.0.0 || ^6.0.0 || ^7.0.0",
+    "zod": "^4.6.7"
   },
   "engines": {
     "node": ">=22.12.0"

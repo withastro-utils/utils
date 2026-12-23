@@ -6,8 +6,9 @@ import mime from 'mime';
 import ExpressBodyError from './http-errors/express-body-error.js';
 import ExpressError from './http-errors/express-error.js';
 import type { ExpressRouteBodyType } from '../express-route.js';
-import { ExpressRouteBodyOptions } from '../express-route.js';
+import type { ParsedBodyOptions } from '../express-route.js';
 import { Accepts } from '@tinyhttp/accepts';
+import { DEFAULT_BODY_LIMIT } from './body-limit.js';
 
 
 const BODY_REQUEST_TYPES_MAP = {
@@ -19,9 +20,9 @@ const BODY_REQUEST_TYPES_MAP = {
 
 const BODY_METHODS = ['POST', 'PUT', 'PATCH', 'DELETE'] as const;
 
-type StringMap = { [key: string]: string };
+export type StringMap = { [key: string]: string };
 
-export default class ExpressRequest {
+export default class ExpressRequest<TParams = StringMap, TQuery = StringMap, TBody = any> {
     private _accepts!: Accepts;
 
     /**
@@ -29,12 +30,12 @@ export default class ExpressRequest {
      */
     public _response: ExpressResponse;
 
-    public query: StringMap = {};
+    public query = {} as TQuery;
     public cookies: Record<string, string | Record<string, any>> = {};
     public session: StringMap = {};
-    public body: any = {};
+    public body = {} as TBody;
     public headers: StringMap = {};
-    public params: StringMap = {};
+    public params = {} as TParams;
     public filesOne: {
         [key: string]: File
     } = {};
@@ -50,7 +51,7 @@ export default class ExpressRequest {
     public locals: APIContext['locals'] = {};
 
 
-    constructor(public astroContext: APIContext<Props>, private _bodyOptions: ExpressRouteBodyOptions) {
+    constructor(public astroContext: APIContext<Props>, private _bodyOptions: ParsedBodyOptions) {
         this._response = new ExpressResponse(astroContext);
     }
 
@@ -62,7 +63,7 @@ export default class ExpressRequest {
      * @internal
      */
     public async _parse() {
-        this.query = Object.fromEntries(this.astroContext.url.searchParams.entries());
+        this.query = <any>Object.fromEntries(this.astroContext.url.searchParams.entries());
         this.headers = Object.fromEntries([...this.astroContext.request.headers].map(([key, value]) => [key.toLowerCase(), value]));
         this.method = this.astroContext.request.method;
         this.url = this.astroContext.url.href;
@@ -71,7 +72,7 @@ export default class ExpressRequest {
         this.cookies = ExpressRequest._parseCookies(this.headers.cookie);
         this.locals = this.astroContext.locals;
         this.session = (this.astroContext.locals as any).session;
-        this.params = Object.fromEntries(Object.entries(this.astroContext.params).filter((entry): entry is [string, string] => entry[1] !== undefined));
+        this.params = <any>Object.fromEntries(Object.entries(this.astroContext.params).filter((entry): entry is [string, string] => entry[1] !== undefined));
         const { hostname } = this.astroContext.url;
         this.subdomains = isIP(hostname) ? [] : hostname.split('.').slice(0, -2).reverse();
         this.hostname = hostname;
@@ -98,10 +99,6 @@ export default class ExpressRequest {
             throw new ExpressBodyError(`Body parsing only available for ${ BODY_METHODS.join(', ') }`, 500);
         }
 
-        if (this.astroContext.request.bodyUsed) {
-            throw new ExpressBodyError('Request body already used', 500);
-        }
-
         if (type === 'auto') {
             const contentType = this._contentType();
             const knownType = Object.entries(BODY_REQUEST_TYPES_MAP).find(([, value]) => value === contentType)?.[0];
@@ -115,7 +112,13 @@ export default class ExpressRequest {
             return this.body;
         }
 
-        const content = await this._readContent();
+        // Forms keep what they read in request.formData(), the other types can not be read twice
+        const isForm = type === 'multipart' || type === 'urlencoded';
+        if (this.astroContext.request.bodyUsed && !isForm) {
+            throw new ExpressBodyError('Request body already used', 500);
+        }
+
+        const content = await this._readContent(type as keyof typeof DEFAULT_BODY_LIMIT);
         switch (type) {
             case 'json': {
                 const text = await content.text();
@@ -129,10 +132,10 @@ export default class ExpressRequest {
                 await this._parseBodyForm(content);
                 break;
             case 'text':
-                this.body = await content.text();
+                this.body = <any>await content.text();
                 break;
             case 'raw':
-                this.body = await content.arrayBuffer();
+                this.body = <any>await content.arrayBuffer();
                 break;
             default:
                 throw new ExpressBodyError(`Unknown body type ${ type }`);
@@ -141,11 +144,15 @@ export default class ExpressRequest {
         return this.body;
     }
 
-    private async _readContent() {
+    private async _readContent(type: keyof typeof DEFAULT_BODY_LIMIT) {
         const { request } = this.astroContext;
-        const { limit } = this._bodyOptions;
-        if (limit == null) {
+        const limit = this._bodyOptions.limit ?? DEFAULT_BODY_LIMIT[type];
+        if (limit === Infinity || request.bodyUsed) {
             return request;
+        }
+
+        if (Number(request.headers.get('content-length')) > limit) {
+            throw new ExpressBodyError('Body too large', 413);
         }
 
         const chunks: Uint8Array[] = [];
@@ -166,6 +173,8 @@ export default class ExpressRequest {
      */
     private async _parseBodyForm(content: Request | Response) {
         const formData = await content.formData();
+        this.astroContext.request.formData = () => Promise.resolve(formData);
+        const body: any = this.body;
 
         for (const [key, value] of formData) {
             if (key === '__proto__') {
@@ -173,14 +182,14 @@ export default class ExpressRequest {
             }
 
             if (typeof value === 'string') {
-                if (Object.hasOwn(this.body, key)) {
-                    if (!Array.isArray(this.body[key])) {
-                        this.body[key] = [this.body[key]];
+                if (Object.hasOwn(body, key)) {
+                    if (!Array.isArray(body[key])) {
+                        body[key] = [body[key]];
                     }
 
-                    this.body[key].push(value);
+                    body[key].push(value);
                 } else {
-                    this.body[key] = value;
+                    body[key] = value;
                 }
                 continue;
             }
@@ -266,7 +275,7 @@ export default class ExpressRequest {
      * request.param('userId', 'anonymous');
      */
     public param(name: string, defaultValue?: any) {
-        return this.params[name] ?? this.body?.[name] ?? this.query[name] ?? defaultValue;
+        return (this.params as any)[name] ?? (this.body as any)?.[name] ?? (this.query as any)[name] ?? defaultValue;
     }
 
     /**
