@@ -1,3 +1,13 @@
+# [5.0.0-beta.2](https://github.com/withastro-utils/utils/compare/@astro-utils/forms@5.0.0-beta.1...@astro-utils/forms@5.0.0-beta.2) (2026-12-23)
+
+
+### Bug Fixes
+
+* **forms:** do not compress the session ([dc4885a](https://github.com/withastro-utils/utils/commit/dc4885a813a70f14f98bbf34e64aaca78a19a922))
+* **forms:** encrypt the session and keep private pages out of shared caches ([5bb7541](https://github.com/withastro-utils/utils/commit/5bb7541e6170ef8766f043de1bbd5660a504cd86))
+* **forms:** keep the visitors of the previous version signed in ([67d536a](https://github.com/withastro-utils/utils/commit/67d536a48a894010561128debb450d1cb6eed6f6))
+* **forms:** limit the form size, mark secure cookies and drop five dependencies ([2dbb329](https://github.com/withastro-utils/utils/commit/2dbb3299cf2e44e7d0a68f87bf60e408639c7c20))
+
 # [5.0.0-beta.1](https://github.com/withastro-utils/utils/compare/@astro-utils/forms@4.0.7...@astro-utils/forms@5.0.0-beta.1) (2026-12-04)
 
 
