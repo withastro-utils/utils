@@ -14,7 +14,7 @@
 
 </div>
 
-Build interactive forms in `.astro` components with typed binding, browser and server validation, encrypted view state, signed sessions, and chunked uploads.
+Build interactive forms in `.astro` components with typed binding, browser and server validation, encrypted view state and sessions, and chunked uploads.
 
 ## Install
 
@@ -45,7 +45,7 @@ import forms from '@astro-utils/forms';
 export const onRequest = forms();
 ```
 
-These defaults are for local development. Configure a stable environment secret of at least 32 random characters before deploying (`openssl rand -base64 32`); see [configuration](https://withastro-utils.github.io/docs/reference/forms/configuration/). Use Astro's `sequence()` when combining middleware.
+These defaults are for local development. Set a stable `secret` before deploying (`npx uuid`); see [configuration](https://withastro-utils.github.io/docs/reference/forms/configuration/). Use Astro's `sequence()` when combining middleware.
 
 **`src/layouts/Layout.astro`**
 
@@ -130,11 +130,11 @@ Generated identities distinguish controls rendered from the same source location
 
 View state is encrypted and authenticated, works only for the visitor, page and form it was created for, and expires after `forms.viewStateMaxAge` (3 days). A rejected state runs no actions and shows `forms.viewStateRejectedMessage`. A genuine state can still be older than a permission change, so check permissions inside your actions.
 
-View state and sessions serve different purposes. Sessions are signed, not encrypted; use application storage for durable data. By default a session lasts 7 days, and a page visit renews it once half of that time has passed. A response that is not a page, like an API route or a redirect, saves the session only when you changed it. Keep passwords out of persisted view state.
+View state and sessions serve different purposes. Sessions are compressed and encrypted, but they travel in a cookie of about 4 KB at most: keep them small and use application storage for durable data. By default a session lasts 7 days, and a page visit renews it once half of that time has passed. A response that is not a page, like an API route or a redirect, saves the session only when you changed it. Keep passwords out of persisted view state.
 
-The session cookie gets `Secure` when the request is HTTPS, or when a reverse proxy sends `X-Forwarded-Proto: https` (nginx, Caddy, Traefik and Cloudflare do). If your proxy does not send it, set `session.cookieOptions.secure: true`. An explicit `secure` value always wins.
+The session cookie is `Secure` on HTTPS and behind a proxy that sends `X-Forwarded-Proto`; set `session.cookieOptions.secure` to choose yourself.
 
-A form is read into memory, and its CSRF token is inside it, so a visitor can send it to any page. A form over `forms.bodyLimit` (default `15mb`, bytes or text like `"500kb"`) gets a 413 without being read when the client declares its size. Keep the limit above the big file upload `chunkSize` (5mb by default); `Infinity` removes it.
+A form over `forms.bodyLimit` (`15mb` by default) gets a 413 before it is read; keep it above the big file `chunkSize`.
 
 Good to know:
 

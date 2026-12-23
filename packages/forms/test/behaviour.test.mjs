@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { signSession, verifySession } from '../dist/session-token.js';
+import { sealSession, openSession } from '../dist/session-token.js';
 import { z } from 'zod';
 import Bind from '../dist/components-control/form-utils/bind-form.js';
 import { inputReturnValueAttr, toPatternAttribute, validateFormInput } from '../dist/components-control/input-parse.js';
@@ -21,7 +21,7 @@ function visit(cookie, page = () => new Response('<p>', { headers: { 'content-ty
 
 function sessionCookie(daysOld) {
     const iat = Math.floor(Date.now() / 1000) - daysOld * DAY;
-    return signSession({ 'request-validation-secret': 'kept' }, 7 * DAY, iat);
+    return sealSession({ 'request-validation-secret': 'kept' }, 7 * DAY, iat);
 }
 
 test('a session is renewed only after half of its life', async () => {
@@ -30,7 +30,7 @@ test('a session is renewed only after half of its life', async () => {
 
     const old = await visit(sessionCookie(4));
     const [cookie] = old.headers.getSetCookie();
-    const { session, exp } = verifySession(cookie.match(/session=([^;]+)/)[1]);
+    const { session, exp } = openSession(cookie.match(/session=([^;]+)/)[1]);
     assert.equal(session['request-validation-secret'], 'kept');
     assert.ok(exp > Date.now() / 1000 + 6 * DAY);
 });
@@ -134,7 +134,7 @@ test('replacing the session object is saved with the same CSRF secret', async ()
     });
 
     const [cookie] = response.headers.getSetCookie();
-    assert.deepEqual(verifySession(cookie.match(/session=([^;]+)/)[1]).session, { user: 'new', 'request-validation-secret': 'kept' });
+    assert.deepEqual(openSession(cookie.match(/session=([^;]+)/)[1]).session, { user: 'new', 'request-validation-secret': 'kept' });
 });
 
 test('a redirect response with fixed headers still gets the session cookie', async () => {
@@ -201,4 +201,43 @@ test('an empty choice in a number or date select is not 0 or 1970', async () => 
             assert.deepEqual(bind.field, multiple ? [] : null);
         }
     }
+});
+
+function render(cookie, page) {
+    const context = { locals: {}, request: new Request('http://site.test/'), cookies: { get: () => cookie && { value: cookie } }, props: {} };
+    return middleware(context, async () => page(context));
+}
+
+const html = (headers = {}) => new Response('<p>', { headers: { 'content-type': 'text/html', ...headers } });
+
+test('every response is private to a shared cache, whether or not the page uses the session', async () => {
+    const valid = sessionCookie(0);
+    const results = [
+        await render(valid, ({ locals }) => (locals.session.user, html())),
+        await render(valid, () => html()),
+        await render(valid, () => Response.json({ ok: true })),
+        await render(undefined, () => html()),
+    ];
+
+    assert.deepEqual(results.map(response => response.headers.get('cache-control')), ['private', 'private', 'private', 'private']);
+    assert.deepEqual(await results[2].json(), { ok: true });
+});
+
+test('a Cache-Control that the page set is kept', async () => {
+    for (const value of ['public, s-maxage=60', 'no-store']) {
+        const response = await render(sessionCookie(0), ({ locals }) => (locals.session.user, html({ 'cache-control': value })));
+        assert.equal(response.headers.get('cache-control'), value);
+    }
+});
+
+test('a response that can be changed is the same one, one with fixed headers is copied', async () => {
+    const original = Response.json({ ok: true });
+    const same = await render(sessionCookie(0), () => original);
+    assert.equal(same, original);
+    assert.equal(same.headers.get('cache-control'), 'private');
+
+    const redirect = await render(sessionCookie(0), () => Response.redirect('http://site.test/next'));
+    assert.equal(redirect.status, 302);
+    assert.equal(redirect.headers.get('location'), 'http://site.test/next');
+    assert.equal(redirect.headers.get('cache-control'), 'private');
 });

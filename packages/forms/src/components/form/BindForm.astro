@@ -4,6 +4,7 @@ import ViewStateManager from '../../components-control/form-utils/view-state.js'
 import type { BindContext } from '../../components-control/types.js';
 import Bind, { type BindTypes } from '../../components-control/form-utils/bind-form.js';
 import { claimGeneratedId } from '../../form-tools/generated-id.js';
+import { validateFrom } from '../../form-tools/csrf.js';
 import type { SSRResult } from 'astro';
 
 export interface Props extends AstroFormsProps {
@@ -114,7 +115,7 @@ if (!reloadForm) {
     bind.__finishFormValidation();
 
     if (context.method == 'POST') {
-        if (!context.newState && bind.on.pagePostBack) {
+        if (!context.newState && bind.on.pagePostBack && await validateFrom(Astro)) {
             await bind.on.pagePostBack?.();
         }
 

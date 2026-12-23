@@ -8,7 +8,7 @@ import Bind from '../dist/components-control/form-utils/bind-form.js';
 import ViewStateManager from '../dist/components-control/form-utils/view-state.js';
 import { processBigFileUpload } from '../dist/components/form/UploadBigFile/uploadBigFileServer.js';
 import { createFormToken, validateFrom } from '../dist/form-tools/csrf.js';
-import { signSession, verifySession } from '../dist/session-token.js';
+import { sealSession, openSession } from '../dist/session-token.js';
 import FormsReact from '../dist/form-tools/forms-react.js';
 import { inputReturnValueAttr, validateFormInput } from '../dist/components-control/input-parse.js';
 import { validateSelect } from '../dist/components-control/select.js';
@@ -92,6 +92,9 @@ test('an expired view state is rejected', async () => {
 
 test('a short secret is refused', () => {
     assert.throws(() => astroForms({ secret: 'secret' }), /at least 32/);
+    for (const secret of [12345678901234567890123456789012, true, ['a'.repeat(32)], {}]) {
+        assert.throws(() => astroForms({ secret }), /must be a string/);
+    }
     astroForms({ secret: 'a'.repeat(32) });
 });
 
@@ -102,7 +105,7 @@ test('a session lasts 7 days by default', () => {
 
     const cookie = response.headers.get('set-cookie');
     const token = cookie.split(';')[0].split('=')[1];
-    const { iat, exp } = JSON.parse(Buffer.from(token.split('.')[0], 'base64url'));
+    const { iat, exp } = openSession(token);
     assert.equal(exp - iat, 60 * 60 * 24 * 7);
     assert.match(cookie, /Max-Age=604800/);
 });
@@ -388,34 +391,47 @@ test('a refused form stays refused for every later read', async () => {
     }
 });
 
-test('a session is signed: it is read back, and a changed one is refused', () => {
-    const token = signSession({ user: 'a' }, 60);
-    assert.deepEqual(verifySession(token).session, { user: 'a' });
+test('a session is encrypted and compressed: it is read back, and a changed one is refused', () => {
+    const session = { user: 'dana', note: 'x'.repeat(2000) };
+    const token = sealSession(session, 60);
+    assert.deepEqual(openSession(token).session, session);
 
-    const [payload, signature] = token.split('.');
-    const forged = Buffer.from(JSON.stringify({ session: { user: 'admin' }, iat: 1, exp: 9e9 })).toString('base64url');
-    for (const bad of [`${forged}.${signature}`, `${payload}.${signature.slice(0, -2)}AA`, `${payload}.`, payload, `.${signature}`, `${token}.x`, '', '..']) {
-        assert.throws(() => verifySession(bad), /Invalid session/, bad);
+    const readable = Buffer.from(token.split('.').slice(1).join('.'), 'base64url').toString('latin1');
+    assert.ok(!token.includes('dana') && !readable.includes('dana'), 'the content is not readable');
+    assert.ok(token.length < 400, `the content is compressed (${token.length} characters for 2000+)`);
+
+    const [version, salt, tag, content] = token.split('.');
+    const flip = text => text.slice(0, 3) + (text[3] === 'A' ? 'B' : 'A') + text.slice(4);
+    const bad = [
+        [version, flip(salt), tag, content], [version, salt, flip(tag), content], [version, salt, tag, flip(content)],
+        ['v2', salt, tag, content], [version, salt, tag], [version, salt, tag, content, 'x'], [version, salt.slice(2), tag, content],
+        [version, salt, tag, content + '!!'], [version, salt, tag, content + '=zzzz'], [version, '', tag, content], [],
+    ].map(parts => parts.join('.'));
+    for (const value of [...bad, '', '..', 'garbage', token.slice(0, -4)]) {
+        assert.throws(() => openSession(value), /Invalid session/, value);
     }
 });
 
-test('a session signed with another secret, or an expired one, is refused', () => {
-    const token = signSession({ user: 'a' }, 60);
+test('two sessions with the same content do not look alike', () => {
+    assert.notEqual(sealSession({ user: 'a' }, 60), sealSession({ user: 'a' }, 60));
+});
+
+test('a session made with another secret, or an expired one, is refused', () => {
+    const token = sealSession({ user: 'a' }, 60);
     const previous = FORM_OPTIONS.secret;
     FORM_OPTIONS.secret = 'b'.repeat(32);
     try {
-        assert.throws(() => verifySession(token), /Invalid session/);
+        assert.throws(() => openSession(token), /Invalid session/);
     } finally {
         FORM_OPTIONS.secret = previous;
     }
 
-    const old = signSession({ user: 'a' }, 60, Math.floor(Date.now() / 1000) - 61);
-    assert.throws(() => verifySession(old), /expired/);
-    assert.equal(verifySession(signSession({ user: 'a' })).exp, undefined);
+    const old = sealSession({ user: 'a' }, 60, Math.floor(Date.now() / 1000) - 61);
+    assert.throws(() => openSession(old), /expired/);
 });
 
 test('a session cookie that is not valid starts an empty session', () => {
-    for (const value of ['garbage', signSession({ user: 'a' }, 60).replace(/.$/, 'A') + 'x', 'a.b']) {
+    for (const value of ['garbage', sealSession({ user: 'a' }, 60).replace(/.$/, 'A') + 'x', 'a.b']) {
         assert.deepEqual(new JWTSession({ get: () => ({ value }) }).sessionData, {});
     }
 });
@@ -462,4 +478,65 @@ test('a form that can not be parsed is a 400, not a server error', async () => {
         assert.equal(error.response.status, 400);
         await assert.rejects(parseFormData(request), ThrowOverrideResponse);
     }
+});
+
+test('a session always expires, whatever the maxAge is', () => {
+    const issued = Math.floor(Date.now() / 1000);
+    for (const lifetime of [undefined, null, NaN, Infinity, -Infinity, '60']) {
+        const token = sealSession({ user: 'a' }, lifetime, issued);
+        assert.throws(() => openSession(token), /expired/, String(lifetime));
+    }
+    assert.equal(openSession(sealSession({ user: 'a' }, 60, issued)).exp, issued + 60);
+});
+
+test('a maxAge that is not a positive number is refused at startup, and no maxAge uses the default', () => {
+    const secret = 'a'.repeat(32);
+    for (const maxAge of [0, -1, NaN, Infinity, '60']) {
+        assert.throws(() => astroForms({ secret, session: { cookieOptions: { maxAge } } }), /maxAge/, String(maxAge));
+    }
+
+    astroForms({ secret, session: { cookieOptions: { maxAge: undefined } } });
+    const session = new JWTSession({ get: () => undefined });
+    session.sessionData.user = 'a';
+    const cookie = session.addCookie(new Response()).headers.get('set-cookie');
+    const { iat, exp } = openSession(cookie.split(';')[0].split('=')[1]);
+
+    assert.equal(exp - iat, 60 * 60 * 24 * 7);
+    assert.doesNotMatch(cookie, /Max-Age/i);
+    astroForms({ secret, session: { cookieOptions: { maxAge: 60 * 60 * 24 * 7 } } });
+});
+
+function startWithoutSecret(env, extra = {}) {
+    const previous = { env: process.env.NODE_ENV, secret: FORM_OPTIONS.secret };
+    const warnings = [];
+    process.env.NODE_ENV = env;
+    FORM_OPTIONS.secret = undefined;
+    try {
+        astroForms({ logs: (type, message) => warnings.push([type, message]), ...extra });
+        return { secret: FORM_OPTIONS.secret, warnings };
+    } finally {
+        process.env.NODE_ENV = previous.env;
+        FORM_OPTIONS.secret = previous.secret;
+    }
+}
+
+test('without a secret, development gets the same one every time and quietly, production a random one with a warning', () => {
+    const [first, second] = [startWithoutSecret('development'), startWithoutSecret('development')];
+    assert.equal(first.secret, second.secret);
+    assert.ok(first.secret.length >= 32);
+    assert.deepEqual(first.warnings, []);
+
+    const [production, other] = [startWithoutSecret('production'), startWithoutSecret(undefined)];
+    assert.notEqual(production.secret, first.secret);
+    assert.notEqual(production.secret, other.secret);
+    assert.ok(production.secret.length >= 32);
+    assert.equal(production.warnings[0][0], 'warn');
+    assert.match(production.warnings[0][1], /random.*npx uuid/);
+});
+
+test('a given secret is used as it is, without a warning', () => {
+    const { secret, warnings } = startWithoutSecret('development', { secret: 'b'.repeat(40) });
+
+    assert.equal(secret, 'b'.repeat(40));
+    assert.deepEqual(warnings, []);
 });

@@ -1,6 +1,6 @@
 import {FORM_OPTIONS} from './settings.js';
 import type {AstroGlobalLike} from './utils.js';
-import {signSession, verifySession} from './session-token.js';
+import {DEFAULT_SESSION_SECONDS, sealSession, openSession} from './session-token.js';
 import {stringifySetCookie} from 'cookie';
 import {isDeepStrictEqual} from 'util';
 
@@ -25,11 +25,11 @@ export class JWTSession {
         if (!cookieContent) return;
 
         try {
-            const { session, iat, exp } = verifySession(cookieContent);
+            const { session, iat, exp } = openSession(cookieContent);
             this.sessionData = session || {};
             this.lastData = structuredClone(this.sessionData);
 
-            this.needsRenewal = exp != null && Date.now() / 1000 > (iat + exp) / 2;
+            this.needsRenewal = Date.now() / 1000 > (iat + exp) / 2;
         } catch { }
     }
 
@@ -45,7 +45,7 @@ export class JWTSession {
         const unchanged = isDeepStrictEqual(this.sessionData, this.lastData);
         if (unchanged && !this.needsRenewal) return;
 
-        const token = signSession(this.sessionData, FORM_OPTIONS.session?.cookieOptions?.maxAge);
+        const token = sealSession(this.sessionData, FORM_OPTIONS.session?.cookieOptions?.maxAge ?? DEFAULT_SESSION_SECONDS);
 
         this.stringifyCookie = stringifySetCookie({
             name: FORM_OPTIONS?.session?.cookieName!,
