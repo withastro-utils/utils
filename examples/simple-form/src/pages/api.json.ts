@@ -5,14 +5,12 @@ const router = new ExpressRoute();
 
 router.body('auto');
 
-// this validation will only apply to the next route (the PUT route)
-router.validate({
+// this validation applies to the PUT route only, and `req.body` is typed by it
+export const PUT = router.validate({
     body: z.object({
         name: z.string()
     })
-});
-
-export const PUT = router.route(async (req, res) => {
+}).route(async (req, res) => {
     await new Promise(res => setTimeout(res, 1000));
     res.json({
         name: req.body.name,

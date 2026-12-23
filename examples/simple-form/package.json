@@ -25,6 +25,6 @@
     "reactstrap": "^9.2.1",
     "sleep-promise": "^9.1.0",
     "typescript": "^5.5.3",
-    "zod": "^3.22.4"
+    "zod": "^4.6.7"
   }
 }
