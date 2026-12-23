@@ -1,3 +1,10 @@
+# [4.0.0-beta.2](https://github.com/withastro-utils/utils/compare/@astro-utils/express-endpoints@4.0.0-beta.1...@astro-utils/express-endpoints@4.0.0-beta.2) (2026-12-23)
+
+
+### Features
+
+* **express-endpoints:** limit the body size and type validate by its schemas ([7fc592e](https://github.com/withastro-utils/utils/commit/7fc592e41d34b375e23ded41f9958563b6969b50))
+
 # [4.0.0-beta.1](https://github.com/withastro-utils/utils/compare/@astro-utils/express-endpoints@3.0.3...@astro-utils/express-endpoints@4.0.0-beta.1) (2026-12-04)
 
 
