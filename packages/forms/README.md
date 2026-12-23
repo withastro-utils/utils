@@ -130,7 +130,7 @@ Generated identities distinguish controls rendered from the same source location
 
 View state is encrypted and authenticated, works only for the visitor, page and form it was created for, and expires after `forms.viewStateMaxAge` (3 days). A rejected state runs no actions and shows `forms.viewStateRejectedMessage`. A genuine state can still be older than a permission change, so check permissions inside your actions.
 
-View state and sessions serve different purposes. Sessions are compressed and encrypted, but they travel in a cookie of about 4 KB at most: keep them small and use application storage for durable data. By default a session lasts 7 days, and a page visit renews it once half of that time has passed. A response that is not a page, like an API route or a redirect, saves the session only when you changed it. Keep passwords out of persisted view state.
+View state and sessions serve different purposes. Sessions are encrypted, but they travel in a cookie of about 4 KB at most: keep them small and use application storage for durable data. By default a session lasts 7 days, and a page visit renews it once half of that time has passed. A response that is not a page, like an API route or a redirect, saves the session only when you changed it. Keep passwords out of persisted view state.
 
 The session cookie is `Secure` on HTTPS and behind a proxy that sends `X-Forwarded-Proto`; set `session.cookieOptions.secure` to choose yourself.
 

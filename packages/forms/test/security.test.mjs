@@ -391,14 +391,13 @@ test('a refused form stays refused for every later read', async () => {
     }
 });
 
-test('a session is encrypted and compressed: it is read back, and a changed one is refused', () => {
-    const session = { user: 'dana', note: 'x'.repeat(2000) };
+test('a session is encrypted: it is read back, and a changed one is refused', () => {
+    const session = { user: 'dana', note: 'x'.repeat(200) };
     const token = sealSession(session, 60);
     assert.deepEqual(openSession(token).session, session);
 
     const readable = Buffer.from(token.split('.').slice(1).join('.'), 'base64url').toString('latin1');
     assert.ok(!token.includes('dana') && !readable.includes('dana'), 'the content is not readable');
-    assert.ok(token.length < 400, `the content is compressed (${token.length} characters for 2000+)`);
 
     const [version, salt, tag, content] = token.split('.');
     const flip = text => text.slice(0, 3) + (text[3] === 'A' ? 'B' : 'A') + text.slice(4);
@@ -539,4 +538,15 @@ test('a given secret is used as it is, without a warning', () => {
 
     assert.equal(secret, 'b'.repeat(40));
     assert.deepEqual(warnings, []);
+});
+
+test('a session comes back as it was, whatever it holds', () => {
+    const key = FORM_OPTIONS.csrf.sessionFiled;
+    const sessions = [{}, { [key]: 'abc', user: 'a', list: [1, 2], nested: { ok: true } }, { [key]: 5, user: 'א' }, { text: 'a'.repeat(3000) }];
+    for (const session of sessions) {
+        assert.deepEqual(openSession(sealSession(session, 60)).session, session);
+    }
+
+    const { iat, exp } = openSession(sealSession({}, 60));
+    assert.equal(exp - iat, 60);
 });

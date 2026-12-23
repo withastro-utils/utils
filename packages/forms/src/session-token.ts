@@ -1,5 +1,4 @@
 import { createCipheriv, createDecipheriv, hkdfSync, randomBytes } from 'node:crypto';
-import { deflateRawSync, inflateRawSync } from 'node:zlib';
 import { FORM_OPTIONS } from './settings.js';
 
 const VERSION = 'v1';
@@ -9,7 +8,6 @@ const SALT_LENGTH = 16;
 const KEY_LENGTH = 32;
 const NONCE_LENGTH = 12;
 const TAG_LENGTH = 16;
-const MAX_SESSION_BYTES = 1024 * 1024;
 const BASE64URL = /^[\w-]+$/;
 
 export const DEFAULT_SESSION_SECONDS = 60 * 60 * 24 * 7;
@@ -22,16 +20,18 @@ function deriveKey(salt: Buffer) {
     return { key: bytes.subarray(0, KEY_LENGTH), nonce: bytes.subarray(KEY_LENGTH) };
 }
 
-/** `version.salt.tag.content`, all base64url: the session is compressed, then encrypted and authenticated with the forms secret. */
+/**
+ * `version.salt.tag.content`, all base64url, encrypted and authenticated with the forms secret.
+ * Not compressed: the size of a compressed cookie tells about its content, and the session may hold secrets.
+ */
 export function sealSession(session: any, lifetimeSeconds: number, iat = Math.floor(Date.now() / 1000)) {
     const salt = randomBytes(SALT_LENGTH);
     const { key, nonce } = deriveKey(salt);
     const cipher = createCipheriv(ALGORITHM, key, nonce, { authTagLength: TAG_LENGTH });
     cipher.setAAD(Buffer.from(PURPOSE));
 
-    const compressed = deflateRawSync(JSON.stringify({ session, iat, exp: iat + lifetimeSeconds }));
-    const content = Buffer.concat([cipher.update(compressed), cipher.final()]);
-    return [VERSION, salt, cipher.getAuthTag(), content].map(part => typeof part === 'string' ? part : part.toString('base64url')).join('.');
+    const content = Buffer.concat([cipher.update(JSON.stringify({ session, iat, exp: iat + lifetimeSeconds })), cipher.final()]);
+    return [VERSION, salt.toString('base64url'), cipher.getAuthTag().toString('base64url'), content.toString('base64url')].join('.');
 }
 
 export function openSession(token: string): SessionPayload {
@@ -49,9 +49,7 @@ export function openSession(token: string): SessionPayload {
         const decipher = createDecipheriv(ALGORITHM, key, nonce, { authTagLength: TAG_LENGTH });
         decipher.setAAD(Buffer.from(PURPOSE));
         decipher.setAuthTag(tag);
-
-        const compressed = Buffer.concat([decipher.update(content), decipher.final()]);
-        data = JSON.parse(inflateRawSync(compressed, { maxOutputLength: MAX_SESSION_BYTES }).toString());
+        data = JSON.parse(Buffer.concat([decipher.update(content), decipher.final()]).toString());
     } catch {
         throw new Error('Invalid session');
     }
