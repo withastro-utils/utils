@@ -1,6 +1,7 @@
 import {FORM_OPTIONS} from './settings.js';
 import type {AstroGlobalLike} from './utils.js';
 import {DEFAULT_SESSION_SECONDS, sealSession, openSession} from './session-token.js';
+import {isLegacySession, openLegacySession} from './legacy-session.js';
 import {stringifySetCookie} from 'cookie';
 import {isDeepStrictEqual} from 'util';
 
@@ -25,11 +26,13 @@ export class JWTSession {
         if (!cookieContent) return;
 
         try {
-            const { session, iat, exp } = openSession(cookieContent);
+            const isLegacy = isLegacySession(cookieContent);
+            const { session, iat, exp } = isLegacy ? openLegacySession(cookieContent) : openSession(cookieContent);
             this.sessionData = session || {};
             this.lastData = structuredClone(this.sessionData);
 
-            this.needsRenewal = Date.now() / 1000 > (iat + exp) / 2;
+            // A legacy session is written again, in the new format
+            this.needsRenewal = isLegacy || Date.now() / 1000 > (iat + exp) / 2;
         } catch { }
     }
 
