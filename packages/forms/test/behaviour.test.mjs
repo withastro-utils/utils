@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import jwt from 'jsonwebtoken';
+import { signSession, verifySession } from '../dist/session-token.js';
 import { z } from 'zod';
 import Bind from '../dist/components-control/form-utils/bind-form.js';
 import { inputReturnValueAttr, toPatternAttribute, validateFormInput } from '../dist/components-control/input-parse.js';
@@ -21,7 +21,7 @@ function visit(cookie, page = () => new Response('<p>', { headers: { 'content-ty
 
 function sessionCookie(daysOld) {
     const iat = Math.floor(Date.now() / 1000) - daysOld * DAY;
-    return jwt.sign({ session: { 'request-validation-secret': 'kept' }, iat }, secret, { expiresIn: 7 * DAY });
+    return signSession({ 'request-validation-secret': 'kept' }, 7 * DAY, iat);
 }
 
 test('a session is renewed only after half of its life', async () => {
@@ -30,7 +30,7 @@ test('a session is renewed only after half of its life', async () => {
 
     const old = await visit(sessionCookie(4));
     const [cookie] = old.headers.getSetCookie();
-    const { session, exp } = jwt.verify(cookie.match(/session=([^;]+)/)[1], secret);
+    const { session, exp } = verifySession(cookie.match(/session=([^;]+)/)[1]);
     assert.equal(session['request-validation-secret'], 'kept');
     assert.ok(exp > Date.now() / 1000 + 6 * DAY);
 });
@@ -134,7 +134,7 @@ test('replacing the session object is saved with the same CSRF secret', async ()
     });
 
     const [cookie] = response.headers.getSetCookie();
-    assert.deepEqual(jwt.verify(cookie.match(/session=([^;]+)/)[1], secret).session, { user: 'new', 'request-validation-secret': 'kept' });
+    assert.deepEqual(verifySession(cookie.match(/session=([^;]+)/)[1]).session, { user: 'new', 'request-validation-secret': 'kept' });
 });
 
 test('a redirect response with fixed headers still gets the session cookie', async () => {

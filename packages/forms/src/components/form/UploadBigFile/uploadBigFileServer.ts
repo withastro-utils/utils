@@ -1,4 +1,3 @@
-import fsExtra from 'fs-extra/esm';
 import fs from 'fs/promises';
 import oldFs from 'fs';
 import path from 'path';
@@ -72,7 +71,7 @@ async function loadUploadFiles(astro: AstroGlobalLike, options: Partial<LoadUplo
     }
 
 
-    await fsExtra.ensureDir(tempDirectory);
+    await fs.mkdir(tempDirectory, { recursive: true });
     await deleteOldUploads(tempDirectory, maxUploadTime);
     const uploadInfo = await getFormValue(astro.request, "info");
     const uploadFileMayBe = await getFormValue(astro.request, "file");
@@ -95,11 +94,12 @@ async function saveUploadPart(uploadFile: File, info: z.infer<typeof zodValidati
     }
 
     const uploadDir = path.join(tempDirectory, 'chunks_' + uploadId);
-    await fsExtra.ensureDir(uploadDir);
+    await fs.mkdir(uploadDir, { recursive: true });
 
     const sendError = async (errorMessage: string, emptyDir = true, extraInfo?: any) => {
         if (emptyDir) {
-            await fsExtra.emptyDir(uploadDir);
+            await fs.rm(uploadDir, { recursive: true, force: true });
+            await fs.mkdir(uploadDir, { recursive: true });
         }
         const errorPath = path.join(uploadDir, 'error.txt');
         if (!await checkIfFileExists(errorPath)) {
@@ -172,7 +172,7 @@ async function* readParts(uploadDir: string, total: number) {
     for (let i = 1; i <= total; i++) {
         const partPath = path.join(uploadDir, `${i}-${total}`);
         yield* oldFs.createReadStream(partPath);
-        await fsExtra.remove(partPath);
+        await fs.rm(partPath, { force: true });
     }
 }
 
@@ -182,7 +182,7 @@ async function assembleUpload(uploadDir: string, uploadFilePath: string, total: 
         await pipeline(readParts(uploadDir, total), oldFs.createWriteStream(assembledPath));
         await fs.rename(assembledPath, uploadFilePath);
     } finally {
-        await fsExtra.remove(uploadDir);
+        await fs.rm(uploadDir, { recursive: true, force: true });
     }
 }
 
@@ -205,7 +205,7 @@ async function deleteOldUploads(tempDirectory: string, maxUploadTime: number) {
         try {
             const stat = await fs.stat(fullPath);
             if (Date.now() - stat.mtime.getTime() > maxUploadTime) {
-                await fsExtra.remove(fullPath);
+                await fs.rm(fullPath, { recursive: true, force: true });
             }
         } catch (error) {
             if ((error as NodeJS.ErrnoException).code !== "ENOENT") {

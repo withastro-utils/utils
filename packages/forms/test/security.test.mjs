@@ -7,7 +7,8 @@ import test from 'node:test';
 import Bind from '../dist/components-control/form-utils/bind-form.js';
 import ViewStateManager from '../dist/components-control/form-utils/view-state.js';
 import { processBigFileUpload } from '../dist/components/form/UploadBigFile/uploadBigFileServer.js';
-import { createFormToken } from '../dist/form-tools/csrf.js';
+import { createFormToken, validateFrom } from '../dist/form-tools/csrf.js';
+import { signSession, verifySession } from '../dist/session-token.js';
 import FormsReact from '../dist/form-tools/forms-react.js';
 import { inputReturnValueAttr, validateFormInput } from '../dist/components-control/input-parse.js';
 import { validateSelect } from '../dist/components-control/select.js';
@@ -15,6 +16,8 @@ import { JWTSession } from '../dist/jwt-session.js';
 import { parseFormData } from '../dist/form-tools/post.js';
 import astroForms from '../dist/middleware.js';
 import { FORM_OPTIONS } from '../dist/settings.js';
+import ThrowOverrideResponse from '../dist/throw-action/throwOverrideResponse.js';
+import { setFormBodyLimit } from '../dist/form-tools/body-limit.js';
 
 astroForms({ secret: 'a'.repeat(32), logs: () => {} });
 
@@ -99,7 +102,7 @@ test('a session lasts 7 days by default', () => {
 
     const cookie = response.headers.get('set-cookie');
     const token = cookie.split(';')[0].split('=')[1];
-    const { iat, exp } = JSON.parse(Buffer.from(token.split('.')[1], 'base64url'));
+    const { iat, exp } = JSON.parse(Buffer.from(token.split('.')[0], 'base64url'));
     assert.equal(exp - iat, 60 * 60 * 24 * 7);
     assert.match(cookie, /Max-Age=604800/);
 });
@@ -306,4 +309,157 @@ test('a session change is saved on a response that is not HTML', async () => {
         async () => new Response('ok', { headers: { 'content-type': 'text/plain' } })
     );
     assert.equal(untouched.headers.get('set-cookie'), null);
+});
+
+function sessionCookie(url, headers = {}, cookieOptions = {}) {
+    const previous = FORM_OPTIONS.session.cookieOptions;
+    FORM_OPTIONS.session.cookieOptions = { ...previous, ...cookieOptions };
+    try {
+        const session = new JWTSession({ get: () => undefined }, new Request(url, { headers }));
+        session.sessionData.user = 'a';
+        return session.addCookie(new Response()).headers.get('set-cookie');
+    } finally {
+        FORM_OPTIONS.session.cookieOptions = previous;
+    }
+}
+
+test('the session cookie is secure when the visitor used HTTPS, also behind a proxy', () => {
+    assert.match(sessionCookie('https://site.test'), /; Secure/i);
+    assert.match(sessionCookie('http://site.test', { 'x-forwarded-proto': 'https' }), /; Secure/i);
+    assert.match(sessionCookie('http://site.test', { 'x-forwarded-proto': 'https, http' }), /; Secure/i);
+    assert.doesNotMatch(sessionCookie('http://site.test'), /; Secure/i);
+    assert.doesNotMatch(sessionCookie('http://site.test', { 'x-forwarded-proto': 'http' }), /; Secure/i);
+});
+
+test('a secure option set by the user wins', () => {
+    assert.match(sessionCookie('http://site.test', {}, { secure: true }), /; Secure/i);
+    assert.doesNotMatch(sessionCookie('https://site.test', {}, { secure: false }), /; Secure/i);
+});
+
+async function sendForm(bodyLimit, { declare, body = 'a=1', chunked = false } = {}) {
+    setFormBodyLimit(bodyLimit);
+    try {
+        const headers = { 'content-type': 'application/x-www-form-urlencoded' };
+        if (declare != null) headers['content-length'] = String(declare);
+        const init = { method: 'POST', headers, body };
+        if (chunked) {
+            init.body = new ReadableStream({
+                pull(controller) {
+                    controller.enqueue(new TextEncoder().encode(body));
+                    controller.close();
+                }
+            });
+            init.duplex = 'half';
+        }
+        return await parseFormData(new Request('http://site.test', init)).then(form => form, error => error);
+    } finally {
+        setFormBodyLimit();
+    }
+}
+
+test('a form over the limit is refused with 413, before it is read when the size is declared', async () => {
+    const declared = await sendForm('1kb', { declare: 5000, body: 'a=' + 'b'.repeat(10) });
+    assert.ok(declared instanceof ThrowOverrideResponse);
+    assert.equal(declared.response.status, 413);
+
+    const streamed = await sendForm('1kb', { chunked: true, body: 'a=' + 'b'.repeat(2000) });
+    assert.ok(streamed instanceof ThrowOverrideResponse);
+    assert.equal(streamed.response.status, 413);
+});
+
+test('a form under the limit, or with no limit, is read', async () => {
+    assert.equal((await sendForm('1kb', { chunked: true })).get('a'), '1');
+    assert.equal((await sendForm('1kb')).get('a'), '1');
+    assert.equal((await sendForm(Infinity, { body: 'a=' + 'b'.repeat(20_000) })).get('a').length, 20_000);
+});
+
+test('a refused form stays refused for every later read', async () => {
+    setFormBodyLimit('1kb');
+    try {
+        const request = new Request('http://site.test', {
+            method: 'POST',
+            headers: { 'content-type': 'application/x-www-form-urlencoded', 'content-length': '5000' },
+            body: 'a=1'
+        });
+        await assert.rejects(parseFormData(request), ThrowOverrideResponse);
+        await assert.rejects(parseFormData(request), ThrowOverrideResponse);
+    } finally {
+        setFormBodyLimit();
+    }
+});
+
+test('a session is signed: it is read back, and a changed one is refused', () => {
+    const token = signSession({ user: 'a' }, 60);
+    assert.deepEqual(verifySession(token).session, { user: 'a' });
+
+    const [payload, signature] = token.split('.');
+    const forged = Buffer.from(JSON.stringify({ session: { user: 'admin' }, iat: 1, exp: 9e9 })).toString('base64url');
+    for (const bad of [`${forged}.${signature}`, `${payload}.${signature.slice(0, -2)}AA`, `${payload}.`, payload, `.${signature}`, `${token}.x`, '', '..']) {
+        assert.throws(() => verifySession(bad), /Invalid session/, bad);
+    }
+});
+
+test('a session signed with another secret, or an expired one, is refused', () => {
+    const token = signSession({ user: 'a' }, 60);
+    const previous = FORM_OPTIONS.secret;
+    FORM_OPTIONS.secret = 'b'.repeat(32);
+    try {
+        assert.throws(() => verifySession(token), /Invalid session/);
+    } finally {
+        FORM_OPTIONS.secret = previous;
+    }
+
+    const old = signSession({ user: 'a' }, 60, Math.floor(Date.now() / 1000) - 61);
+    assert.throws(() => verifySession(old), /expired/);
+    assert.equal(verifySession(signSession({ user: 'a' })).exp, undefined);
+});
+
+test('a session cookie that is not valid starts an empty session', () => {
+    for (const value of ['garbage', signSession({ user: 'a' }, 60).replace(/.$/, 'A') + 'x', 'a.b']) {
+        assert.deepEqual(new JWTSession({ get: () => ({ value }) }).sessionData, {});
+    }
+});
+
+async function checkToken(change) {
+    const locals = { session: {}, __formsInternalUtils: { FORM_OPTIONS } };
+    const { token, filed } = await createFormToken({ locals });
+    const body = new FormData();
+    body.set(filed, change(token));
+    const request = new Request('http://site.test', { method: 'POST', body });
+    return await validateFrom({ request, locals, props: {} });
+}
+
+test('a CSRF token is valid only when it was made for the session', async () => {
+    assert.equal(await checkToken(token => token), true);
+
+    for (const bad of [token => token.slice(0, -1) + (token.endsWith('A') ? 'B' : 'A'), () => '', () => 'a', () => 'a.b.c', token => token + 'x', token => token.split('.')[0]]) {
+        assert.equal(await checkToken(bad), false);
+    }
+
+    const { token } = await createFormToken({ locals: { session: {}, __formsInternalUtils: { FORM_OPTIONS } } });
+    const other = { session: {}, __formsInternalUtils: { FORM_OPTIONS } };
+    const body = new FormData();
+    body.set('request-validation-token', token);
+    const request = new Request('http://site.test', { method: 'POST', body });
+    assert.equal(await validateFrom({ request, locals: other, props: {} }), false);
+});
+
+test('a form without a token is refused, and two tokens of one session differ', async () => {
+    const locals = { session: {}, __formsInternalUtils: { FORM_OPTIONS } };
+    const request = new Request('http://site.test', { method: 'POST', body: new FormData() });
+    assert.equal(await validateFrom({ request, locals, props: {} }), false);
+
+    const [first, second] = [await createFormToken({ locals }), await createFormToken({ locals })];
+    assert.notEqual(first.token, second.token);
+});
+
+test('a form that can not be parsed is a 400, not a server error', async () => {
+    for (const type of ['multipart/form-data', 'multipart/form-data; boundary=x']) {
+        const request = new Request('http://site.test', { method: 'POST', headers: { 'content-type': type }, body: 'garbage' });
+        const error = await parseFormData(request).then(() => null, error => error);
+
+        assert.ok(error instanceof ThrowOverrideResponse, type);
+        assert.equal(error.response.status, 400);
+        await assert.rejects(parseFormData(request), ThrowOverrideResponse);
+    }
 });

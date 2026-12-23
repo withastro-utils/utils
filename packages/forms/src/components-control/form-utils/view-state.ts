@@ -3,14 +3,18 @@ import superjson from 'superjson';
 import { parseFormData } from '../../form-tools/post.js';
 import { FormsSettings, getFormOptions } from '../../settings.js';
 import { BindForm } from './bind-form.js';
-import snappy from 'snappy';
+import { deflateRaw, inflateRaw } from 'node:zlib';
+import { promisify } from 'node:util';
 import { getSomeProps, omitProps } from '../props-utils.js';
 import crypto from 'crypto';
 import { ensureValidationSecret } from '../../form-tools/csrf.js';
+import ThrowOverrideResponse from '../../throw-action/throwOverrideResponse.js';
 
 const CRYPTO_ALGORITHM = 'aes-256-gcm';
-const FORMAT_VERSION = 'v2';
-const KEY_PURPOSE = 'astro-forms:view-state:v2';
+const FORMAT_VERSION = 'v3';
+const KEY_PURPOSE = 'astro-forms:view-state:v3';
+const compress = promisify(deflateRaw);
+const uncompress = promisify(inflateRaw);
 const SALT_LENGTH = 32;
 const KEY_LENGTH = 32;
 const NONCE_LENGTH = 12;
@@ -82,8 +86,7 @@ export default class ViewStateManager {
         decipher.setAuthTag(Buffer.from(authTag, 'base64'));
         const decrypted = Buffer.concat([decipher.update(Buffer.from(content, 'base64')), decipher.final()]);
 
-        const uncompress = await snappy.uncompress(decrypted);
-        const state: any = superjson.parse(uncompress.toString());
+        const state: any = superjson.parse((await uncompress(decrypted)).toString());
         if (state.expiresAt < Date.now()) {
             throw new Error('View state expired');
         }
@@ -110,6 +113,10 @@ export default class ViewStateManager {
 
             return await this._openViewState(sent);
         } catch (error: any) {
+            // A form that is too large is not a bad view state
+            if (error instanceof ThrowOverrideResponse) {
+                throw error;
+            }
             this._FORM_OPTIONS.logs?.('warn', `ViewStateManager: ${error.message}`);
             if (sent != null) {
                 this._notifyRejected();
@@ -142,13 +149,13 @@ export default class ViewStateManager {
 
         const expiresAt = Date.now() + this._FORM_OPTIONS.forms!.viewStateMaxAge!;
         const stringify = superjson.stringify({ ...data, expiresAt });
-        const compress = await snappy.compress(stringify, {});
+        const compressed = await compress(stringify);
 
         const salt = crypto.randomBytes(SALT_LENGTH);
         const { key, nonce } = this._deriveKey(salt);
         const cipher = crypto.createCipheriv(CRYPTO_ALGORITHM, key, nonce, { authTagLength: AUTH_TAG_LENGTH });
         cipher.setAAD(await this._getOwner());
-        const encrypted = Buffer.concat([cipher.update(compress), cipher.final()]);
+        const encrypted = Buffer.concat([cipher.update(compressed), cipher.final()]);
 
         const parts = [salt, cipher.getAuthTag(), encrypted].map(part => part.toString('base64'));
         return [FORMAT_VERSION, ...parts].join('.');

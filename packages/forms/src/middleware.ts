@@ -8,6 +8,7 @@ import objectAssignDeep from 'object-assign-deep';
 import FormsReact from './form-tools/forms-react.js';
 import ThrowOverrideResponse from './throw-action/throwOverrideResponse.js';
 import { DEFAULT_BIG_FILE_UPLOAD_OPTIONS_SERVER } from './components/form/UploadBigFile/uploadBigFileServer.js';
+import { setFormBodyLimit } from './form-tools/body-limit.js';
 
 const MIN_SECRET_LENGTH = 32;
 
@@ -43,9 +44,15 @@ export default function astroForms(settings: Partial<FormsSettings> = {}) {
         throw new Error(`The forms "secret" must be at least ${MIN_SECRET_LENGTH} characters, you can create one with: openssl rand -base64 32`);
     }
 
+    const bodyLimit = setFormBodyLimit(FORM_OPTIONS.forms?.bodyLimit);
+    const chunkSize = FORM_OPTIONS.forms?.bigFilesUpload?.bigFileClientOptions?.chunkSize;
+    if (chunkSize && chunkSize > bodyLimit) {
+        FORM_OPTIONS.logs?.('warn', `The big file upload chunkSize (${chunkSize}) is bigger than forms.bodyLimit (${bodyLimit}), uploads will be refused`);
+    }
+
     return async function onRequest({ locals, request, cookies, props }: AstroGlobalLike, next: () => Promise<Response>) {
         const likeAstro = { locals, request, cookies, props };
-        const session = new JWTSession(cookies);
+        const session = new JWTSession(cookies, request);
         Object.defineProperty(locals, 'session', {
             configurable: true,
             enumerable: true,

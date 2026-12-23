@@ -132,6 +132,10 @@ View state is encrypted and authenticated, works only for the visitor, page and 
 
 View state and sessions serve different purposes. Sessions are signed, not encrypted; use application storage for durable data. By default a session lasts 7 days, and a page visit renews it once half of that time has passed. A response that is not a page, like an API route or a redirect, saves the session only when you changed it. Keep passwords out of persisted view state.
 
+The session cookie gets `Secure` when the request is HTTPS, or when a reverse proxy sends `X-Forwarded-Proto: https` (nginx, Caddy, Traefik and Cloudflare do). If your proxy does not send it, set `session.cookieOptions.secure: true`. An explicit `secure` value always wins.
+
+A form is read into memory, and its CSRF token is inside it, so a visitor can send it to any page. A form over `forms.bodyLimit` (default `15mb`, bytes or text like `"500kb"`) gets a 413 without being read when the client declares its size. Keep the limit above the big file upload `chunkSize` (5mb by default); `Infinity` removes it.
+
 Good to know:
 
 - Lists built with `.map()`, `.flatMap()` or `Array.from()` get their own identities. For rows built another way, like a render prop or a loop, give each button a `connectId` and each form a `key`.

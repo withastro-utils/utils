@@ -1,6 +1,6 @@
 import {FORM_OPTIONS} from './settings.js';
 import type {AstroGlobalLike} from './utils.js';
-import jwt from 'jsonwebtoken';
+import {signSession, verifySession} from './session-token.js';
 import {stringifySetCookie} from 'cookie';
 import {isDeepStrictEqual} from 'util';
 
@@ -10,8 +10,14 @@ export class JWTSession {
     private needsRenewal = false;
     sessionData: any = {};
 
-    constructor(private cookies: AstroGlobalLike['cookies']) {
+    constructor(private cookies: AstroGlobalLike['cookies'], private request?: Request) {
         this.loadData();
+    }
+
+    private isSecureConnection() {
+        if (!this.request) return false;
+        if (new URL(this.request.url).protocol === 'https:') return true;
+        return this.request.headers.get('x-forwarded-proto')?.split(',')[0].trim().toLowerCase() === 'https';
     }
 
     private loadData() {
@@ -19,12 +25,11 @@ export class JWTSession {
         if (!cookieContent) return;
 
         try {
-            const { session, iat, exp } = <any>jwt.verify(cookieContent, FORM_OPTIONS.secret!, { algorithms: ['HS256'] });
+            const { session, iat, exp } = verifySession(cookieContent);
             this.sessionData = session || {};
             this.lastData = structuredClone(this.sessionData);
 
-            const halfLifeTime = (iat + exp) / 2;
-            this.needsRenewal = Date.now() / 1000 > halfLifeTime;
+            this.needsRenewal = exp != null && Date.now() / 1000 > (iat + exp) / 2;
         } catch { }
     }
 
@@ -40,13 +45,12 @@ export class JWTSession {
         const unchanged = isDeepStrictEqual(this.sessionData, this.lastData);
         if (unchanged && !this.needsRenewal) return;
 
-        const token = jwt.sign({session: this.sessionData}, FORM_OPTIONS.secret!, {
-            expiresIn: FORM_OPTIONS.session?.cookieOptions?.maxAge!
-        });
+        const token = signSession(this.sessionData, FORM_OPTIONS.session?.cookieOptions?.maxAge);
 
         this.stringifyCookie = stringifySetCookie({
             name: FORM_OPTIONS?.session?.cookieName!,
             ...FORM_OPTIONS.session?.cookieOptions,
+            secure: FORM_OPTIONS.session?.cookieOptions?.secure ?? this.isSecureConnection(),
             value: token,
         });
     }

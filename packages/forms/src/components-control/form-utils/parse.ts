@@ -8,7 +8,6 @@ import path from 'path';
 import { BigFile } from '../../components/form/UploadBigFile/BigFile.js';
 import { getFormContext } from '../../form-tools/form-context.js';
 import fs from 'fs/promises';
-import fsExtra from 'fs-extra/esm';
 import os from "os";
 
 const HEX_COLOR_REGEX = /^#?([0-9a-f]{6}|[0-9a-f]{3})$/i;
@@ -155,7 +154,7 @@ async function isBigFile(value: string) {
         } catch {
             return "upload failed";
         } finally {
-            await fsExtra.remove(chunksDir);
+            await fs.rm(chunksDir, { recursive: true, force: true });
         }
     }
 
